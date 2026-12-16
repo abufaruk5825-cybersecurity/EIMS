@@ -75,7 +75,7 @@ export class AuthService {
     // Verify password
     const passwordValid = await argon2.verify(user.passwordHash, dto.password);
     if (!passwordValid) {
-      const maxFailures = this.config.get<number>('app.throttle.limit', 10) ?? 10;
+      const maxFailures = this.config.get<number>('app.throttle.limit') ?? 10;
       const newCount = user.failedLoginCount + 1;
       const lockUntil =
         newCount >= maxFailures
