@@ -7,7 +7,6 @@ interface NavItem {
   to: string;
   icon: string;
   permission?: string;
-  badge?: number;
 }
 
 interface NavGroup {
@@ -18,49 +17,49 @@ interface NavGroup {
 const navGroups: NavGroup[] = [
   {
     label: '',
-    items: [{ label: 'Dashboard', to: '/', icon: '⬛' }],
+    items: [{ label: 'Dashboard', to: '/app', icon: '⬛' }],
   },
   {
     label: 'Operations',
     items: [
-      { label: 'Retail POS', to: '/pos', icon: '🛒', permission: 'sales:create' },
-      { label: 'Wholesale', to: '/wholesale', icon: '📦', permission: 'wholesale:read' },
-      { label: 'Repair & Service', to: '/repair', icon: '🔧', permission: 'repair:read' },
+      { label: 'Retail POS', to: '/app/pos', icon: '🛒', permission: 'sales:create' },
+      { label: 'Wholesale', to: '/app/wholesale', icon: '📦', permission: 'wholesale:read' },
+      { label: 'Repair & Service', to: '/app/repair', icon: '🔧', permission: 'repair:read' },
     ],
   },
   {
     label: 'Inventory',
     items: [
-      { label: 'Stock Overview', to: '/inventory', icon: '📊', permission: 'inventory:read' },
-      { label: 'Stock Counts', to: '/inventory/counts', icon: '📋', permission: 'inventory:count' },
+      { label: 'Stock Overview', to: '/app/inventory', icon: '📊', permission: 'inventory:read' },
+      { label: 'Stock Counts', to: '/app/inventory/counts', icon: '📋', permission: 'inventory:count' },
     ],
   },
   {
     label: 'Purchasing',
     items: [
-      { label: 'Purchase Orders', to: '/purchasing', icon: '🛍', permission: 'purchasing:read' },
-      { label: 'Suppliers', to: '/suppliers', icon: '🏭', permission: 'suppliers:read' },
+      { label: 'Purchase Orders', to: '/app/purchasing', icon: '🛍', permission: 'purchasing:read' },
+      { label: 'Suppliers', to: '/app/suppliers', icon: '🏭', permission: 'suppliers:read' },
     ],
   },
   {
     label: 'Catalog',
     items: [
-      { label: 'Products', to: '/products', icon: '📱', permission: 'products:read' },
-      { label: 'Price Lists', to: '/products/prices', icon: '💰', permission: 'price-lists:read' },
+      { label: 'Products', to: '/app/products', icon: '📱', permission: 'products:read' },
+      { label: 'Price Lists', to: '/app/products/prices', icon: '💰', permission: 'price-lists:read' },
     ],
   },
   {
     label: 'Reports',
     items: [
-      { label: 'Sales Reports', to: '/reports/sales', icon: '📈', permission: 'reports:read' },
-      { label: 'Audit Log', to: '/reports/audit', icon: '🔍', permission: 'reports:audit' },
+      { label: 'Sales Reports', to: '/app/reports/sales', icon: '📈', permission: 'reports:read' },
+      { label: 'Audit Log', to: '/app/reports/audit', icon: '🔍', permission: 'reports:audit' },
     ],
   },
   {
     label: 'Administration',
     items: [
-      { label: 'Users & Roles', to: '/admin/users', icon: '👥', permission: 'users:read' },
-      { label: 'Settings', to: '/admin/settings', icon: '⚙', permission: 'settings:read' },
+      { label: 'Users & Roles', to: '/app/admin/users', icon: '👥', permission: 'users:read' },
+      { label: 'Settings', to: '/app/admin/settings', icon: '⚙', permission: 'settings:read' },
     ],
   },
 ];
@@ -110,7 +109,7 @@ export function Sidebar({ collapsed }: SidebarProps) {
                 <NavLink
                   key={item.to}
                   to={item.to}
-                  end={item.to === '/'}
+                  end={item.to === '/app'}
                   className={({ isActive }) =>
                     clsx(
                       'flex items-center gap-2.5 border-l-[3px] px-4 py-2 text-[13px] transition-colors',

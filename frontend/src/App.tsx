@@ -3,9 +3,10 @@ import { useAuthStore } from './store/auth.store';
 import { useSilentRefresh } from './hooks/useSilentRefresh';
 import { AppLayout } from './components/layout/AppLayout';
 import { AuthLayout } from './components/layout/AuthLayout';
+import { LandingPage } from './pages/landing/LandingPage';
 import { LoginPage } from './pages/auth/LoginPage';
 import { DashboardPage } from './pages/dashboard/DashboardPage';
-import { NotFoundPage } from './pages/NotFoundPage';
+import { ComingSoonPage } from './pages/ComingSoonPage';
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
@@ -18,7 +19,7 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
 function RequireGuest({ children }: { children: React.ReactNode }) {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   if (isAuthenticated) {
-    return <Navigate to="/" replace />;
+    return <Navigate to="/app" replace />;
   }
   return <>{children}</>;
 }
@@ -28,7 +29,10 @@ export default function App() {
 
   return (
     <Routes>
-      {/* ── Auth routes ──────────────────────────────────────────────── */}
+      {/* ── Public landing page (unauthenticated, no business data) ────── */}
+      <Route path="/" element={<LandingPage />} />
+
+      {/* ── Auth routes ───────────────────────────────────────────────── */}
       <Route
         path="/login"
         element={
@@ -40,20 +44,23 @@ export default function App() {
         }
       />
 
-      {/* ── Protected app routes ─────────────────────────────────────── */}
+      {/* ── Protected application (separate from the public site) ─────── */}
       <Route
-        path="/*"
+        path="/app/*"
         element={
           <RequireAuth>
             <AppLayout>
               <Routes>
                 <Route path="/" element={<DashboardPage />} />
-                <Route path="*" element={<NotFoundPage />} />
+                <Route path="*" element={<ComingSoonPage />} />
               </Routes>
             </AppLayout>
           </RequireAuth>
         }
       />
+
+      {/* ── Unknown paths land on the public landing page ──────────────── */}
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }

@@ -30,7 +30,7 @@ export function LoginPage() {
     try {
       const result = await authService.login(data.email, data.password);
       setAuth(result.user, result.accessToken);
-      navigate('/', { replace: true });
+      navigate('/app', { replace: true });
     } catch (err) {
       if (err instanceof ApiError) {
         setServerError(err.message);

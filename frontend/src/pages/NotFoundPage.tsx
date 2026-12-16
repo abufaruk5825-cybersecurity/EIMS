@@ -11,7 +11,7 @@ export function NotFoundPage() {
         The page you are looking for does not exist.
       </div>
       <Link
-        to="/"
+        to="/app"
         className="mt-6 rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700"
       >
         Back to Dashboard
