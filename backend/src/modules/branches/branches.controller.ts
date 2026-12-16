@@ -1,17 +1,89 @@
-import { Controller, Get, UseGuards } from '@nestjs/common';
-import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
+import { Controller, Get, Post, Patch, Body, Param, Query } from '@nestjs/common';
+import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { BranchesService } from './branches.service';
-import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { RequirePermission } from '../../common/decorators/require-permission.decorator';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { UserPayload } from '../../common/types/user-payload.type';
+import {
+  CreateBranchDto,
+  UpdateBranchDto,
+  CreateWarehouseDto,
+  UpdateWarehouseDto,
+} from './dto/branch.dto';
 
 @ApiTags('branches')
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard)
 @Controller({ path: 'branches', version: '1' })
 export class BranchesController {
   constructor(private readonly branchesService: BranchesService) {}
 
   @Get()
-  findAll() {
-    return this.branchesService.findAll();
+  @RequirePermission('branches:read')
+  @ApiOperation({ summary: 'List branches with their warehouses' })
+  findAllBranches(@Query('includeInactive') includeInactive?: string) {
+    return this.branchesService.findAllBranches(includeInactive === 'true');
+  }
+
+  @Get('warehouses')
+  @RequirePermission('branches:read')
+  @ApiOperation({ summary: 'List warehouses (optionally filtered by branch)' })
+  findAllWarehouses(@Query('branchId') branchId?: string) {
+    return this.branchesService.findAllWarehouses(branchId);
+  }
+
+  @Post('warehouses')
+  @RequirePermission('branches:create')
+  @ApiOperation({ summary: 'Create a warehouse inside a branch' })
+  createWarehouse(
+    @Body() dto: CreateWarehouseDto,
+    @CurrentUser() actor: UserPayload,
+  ) {
+    return this.branchesService.createWarehouse(dto, actor);
+  }
+
+  @Patch('warehouses/:id')
+  @RequirePermission('branches:edit')
+  @ApiOperation({ summary: 'Update a warehouse' })
+  updateWarehouse(
+    @Param('id') id: string,
+    @Body() dto: UpdateWarehouseDto,
+    @CurrentUser() actor: UserPayload,
+  ) {
+    return this.branchesService.updateWarehouse(id, dto, actor);
+  }
+
+  @Post('warehouses/:id/archive')
+  @RequirePermission('branches:edit')
+  @ApiOperation({ summary: 'Archive a warehouse' })
+  archiveWarehouse(@Param('id') id: string, @CurrentUser() actor: UserPayload) {
+    return this.branchesService.archiveWarehouse(id, actor);
+  }
+
+  @Get(':id')
+  @RequirePermission('branches:read')
+  @ApiOperation({ summary: 'Branch detail with warehouses' })
+  findOneBranch(@Param('id') id: string) {
+    return this.branchesService.findOneBranch(id);
+  }
+
+  @Post()
+  @RequirePermission('branches:create')
+  @ApiOperation({ summary: 'Create a branch' })
+  createBranch(
+    @Body() dto: CreateBranchDto,
+    @CurrentUser() actor: UserPayload,
+  ) {
+    return this.branchesService.createBranch(dto, actor);
+  }
+
+  @Patch(':id')
+  @RequirePermission('branches:edit')
+  @ApiOperation({ summary: 'Update a branch' })
+  updateBranch(
+    @Param('id') id: string,
+    @Body() dto: UpdateBranchDto,
+    @CurrentUser() actor: UserPayload,
+  ) {
+    return this.branchesService.updateBranch(id, dto, actor);
   }
 }

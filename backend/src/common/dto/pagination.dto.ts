@@ -28,10 +28,11 @@ export class PaginationDto {
 }
 
 export function buildMeta(total: number, page: number, limit: number) {
+  const safeLimit = limit && limit > 0 ? limit : 20;
   return {
-    page,
-    limit,
+    page: page || 1,
+    limit: safeLimit,
     total,
-    totalPages: Math.ceil(total / limit),
+    totalPages: Math.ceil(total / safeLimit),
   };
 }
