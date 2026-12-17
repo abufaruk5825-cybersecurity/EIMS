@@ -1,28 +1,53 @@
 {
   "compilerOptions": {
-    "module": "commonjs",
-    "moduleResolution": "node",
-    "declaration": true,
-    "removeComments": true,
+    // Output format — NestJS requires CommonJS at runtime.
+    // "module": "nodenext" tells the compiler to emit CJS when
+    // package.json has no "type" field (which ours does not),
+    // so runtime output is unchanged.
+    "module": "nodenext",
+
+    // The official NestJS 11 replacement for the deprecated "node" /
+    // "node10" resolution strategy.  Fully supported in TypeScript 5.x
+    // and not scheduled for removal.
+    "moduleResolution": "nodenext",
+
+    // Required by nodenext to treat .ts files as CJS modules
+    // (because package.json has no "type":"module").
+    "esModuleInterop": true,
+    "resolvePackageJsonExports": true,
+
+    // NestJS decorator support — unchanged
     "emitDecoratorMetadata": true,
     "experimentalDecorators": true,
+
+    // Interop helpers — unchanged
     "allowSyntheticDefaultImports": true,
+
+    // Target modern Node.js (Node 18+)
     "target": "ES2021",
+
+    // Compiler output — unchanged
+    "declaration": true,
+    "removeComments": true,
     "sourceMap": true,
     "outDir": "./dist",
-    "baseUrl": "./",
+
+    // rootDir declared explicitly.
+    // All application source is under src/; this prevents the compiler
+    // from accidentally including files outside src in the output tree.
+    "rootDir": "./src",
+
+    // Incremental builds — unchanged, but tsBuildInfoFile scoped to
+    // dist/ so it is not committed alongside source.
     "incremental": true,
     "tsBuildInfoFile": "./dist/.tsbuildinfo",
+
+    // Type safety — unchanged
     "skipLibCheck": true,
     "strictNullChecks": true,
     "noImplicitAny": true,
     "strictBindCallApply": true,
     "forceConsistentCasingInFileNames": true,
-    "noFallthroughCasesInSwitch": true,
-    "paths": {
-      "@common/*": ["src/common/*"],
-      "@modules/*": ["src/modules/*"],
-      "@prisma/*": ["src/prisma/*"]
-    }
+    "noFallthroughCasesInSwitch": true
   }
 }
