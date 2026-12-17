@@ -20,6 +20,7 @@
     "db:migrate:deploy": "prisma migrate deploy",
     "db:generate": "prisma generate",
     "db:studio": "prisma studio",
+    "db:seed": "ts-node --project prisma/tsconfig.seed.json prisma/seed.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
