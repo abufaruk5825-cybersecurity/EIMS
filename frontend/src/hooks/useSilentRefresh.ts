@@ -1,19 +1,27 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import axios from 'axios';
 import { useAuthStore } from '../store/auth.store';
 
 /**
- * On app boot, if a session was persisted but the access token is gone
- * (token intentionally not persisted), silently refresh to restore it.
- * If refresh fails, the auth store stays cleared and the user sees /login.
+ * On app boot ONLY, if a session was persisted from a previous visit,
+ * silently refresh the access token.
+ *
+ * This runs ONCE on mount — not on every auth state change.
+ * This prevents clearing the auth state right after a fresh login.
  */
 export function useSilentRefresh() {
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const setAccessToken = useAuthStore((s) => s.setAccessToken);
   const clearAuth = useAuthStore((s) => s.clearAuth);
 
+  // Read the value at mount time only — do NOT react to changes
+  const wasAuthenticatedAtMount = useRef(
+    useAuthStore.getState().isAuthenticated,
+  );
+
   useEffect(() => {
-    if (!isAuthenticated) return;
+    // Only try to refresh if the user was already logged in
+    // from a previous session (persisted in localStorage)
+    if (!wasAuthenticatedAtMount.current) return;
 
     let cancelled = false;
     (async () => {
@@ -25,6 +33,8 @@ export function useSilentRefresh() {
           setAccessToken(data.data.accessToken);
         }
       } catch {
+        // Refresh failed — the persisted session is expired
+        // Clear auth so the user is sent to login
         if (!cancelled) clearAuth();
       }
     })();
@@ -33,5 +43,5 @@ export function useSilentRefresh() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAuthenticated]);
+  }, []); // Empty array — runs ONCE on mount only
 }
