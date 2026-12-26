@@ -1,6 +1,8 @@
+import { ForbiddenException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ReportsService } from './reports.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ROLE_CATALOG } from '../roles/role-catalog';
 
 /** Build a minimal aggregate mock */
 const makeAggregate = (total: string, count = 0) => ({
@@ -238,6 +240,109 @@ describe('ReportsService', () => {
       expect(result.kpis.activeCustomers).toBe(62);
       // totalRevenue = 12480 + 38900 + 2150 = 53530
       expect(result.kpis.totalRevenue).toBe('53530.0000');
+    });
+
+    it('scopes INVENTORY_CONTROLLER to inventory/catalog KPIs only (no revenue leak)', async () => {
+      prisma.$queryRaw.mockResolvedValue([{ count: BigInt(4) }]);
+      prisma.productVariant.count.mockResolvedValue(22);
+
+      const actor = {
+        sub: 'u-inv',
+        email: 'inv@eims.local',
+        roles: ['INVENTORY_CONTROLLER'],
+        permissions: ROLE_CATALOG.INVENTORY_CONTROLLER,
+        assignedBranchIds: ['branch-a'],
+        isGlobalScope: false,
+      } as never;
+
+      const result = await service.dashboardSummary(undefined, undefined, undefined, actor);
+
+      expect(result.scope).toEqual({ type: 'branch', branchIds: ['branch-a'] });
+      expect(result.kpis).toEqual({ lowStockItemCount: 4, activeProductVariants: 22 });
+      expect(result.kpis).not.toHaveProperty('retailRevenue');
+      expect(result.kpis).not.toHaveProperty('wholesaleRevenue');
+      expect(result.kpis).not.toHaveProperty('repairRevenue');
+      expect(result.kpis).not.toHaveProperty('totalRevenue');
+      expect(result.kpis).not.toHaveProperty('overdueInvoiceCount');
+      expect(prisma.sale.aggregate).not.toHaveBeenCalled();
+      expect(prisma.wholesaleInvoice.aggregate).not.toHaveBeenCalled();
+      expect(prisma.repairInvoice.aggregate).not.toHaveBeenCalled();
+    });
+
+    it('scopes REPORT_VIEWER (reports:read only) to empty KPI set without leaking revenue', async () => {
+      const actor = {
+        sub: 'u-rv',
+        email: 'viewer@eims.local',
+        roles: ['REPORT_VIEWER'],
+        permissions: ROLE_CATALOG.REPORT_VIEWER,
+        assignedBranchIds: ['branch-a'],
+        isGlobalScope: false,
+      } as never;
+
+      const result = await service.dashboardSummary(undefined, undefined, undefined, actor);
+      expect(result.visibleKpis).toEqual([]);
+      expect(result.kpis).toEqual({});
+      expect(prisma.sale.aggregate).not.toHaveBeenCalled();
+    });
+
+    it('enforces branch scope for BRANCH_MANAGER and rejects unauthorized branchId with 403', async () => {
+      const manager = {
+        sub: 'u-mgr',
+        email: 'mgr@eims.local',
+        roles: ['BRANCH_MANAGER'],
+        permissions: ROLE_CATALOG.BRANCH_MANAGER,
+        assignedBranchIds: ['branch-a'],
+        isGlobalScope: false,
+      } as never;
+
+      await expect(
+        service.dashboardSummary('branch-b', undefined, undefined, manager),
+      ).rejects.toThrow(ForbiddenException);
+
+      await service.dashboardSummary(undefined, '2026-12-01', '2026-12-25', manager);
+
+      expect(prisma.sale.aggregate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ branchId: 'branch-a' }),
+        }),
+      );
+      expect(prisma.wholesaleInvoice.aggregate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ order: { branchId: 'branch-a' } }),
+        }),
+      );
+      expect(prisma.repairInvoice.aggregate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ repairJob: { branchId: 'branch-a' } }),
+        }),
+      );
+    });
+
+    it('grants ADMIN wildcard global access across all KPIs', async () => {
+      const admin = {
+        sub: 'u-admin',
+        email: 'admin@eims.local',
+        roles: ['ADMIN'],
+        permissions: ROLE_CATALOG.ADMIN,
+        assignedBranchIds: [],
+        isGlobalScope: true,
+      } as never;
+
+      const result = await service.dashboardSummary(undefined, undefined, undefined, admin);
+      expect(result.scope).toEqual({ type: 'global', branchIds: 'all' });
+      expect(result.visibleKpis).toEqual(
+        expect.arrayContaining([
+          'retailRevenue',
+          'wholesaleRevenue',
+          'repairRevenue',
+          'openRepairJobs',
+          'totalRevenue',
+          'lowStockItemCount',
+          'overdueInvoiceCount',
+          'activeProductVariants',
+          'activeCustomers',
+        ]),
+      );
     });
   });
 

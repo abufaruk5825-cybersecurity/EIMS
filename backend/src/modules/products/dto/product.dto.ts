@@ -2,7 +2,9 @@ import {
   IsString,
   IsOptional,
   IsInt,
+  IsIn,
   IsBoolean,
+  IsObject,
   MinLength,
   MaxLength,
   Min,
@@ -51,6 +53,34 @@ export class CreateProductDto {
   @IsOptional()
   @IsBoolean()
   isSerialTracked?: boolean;
+
+  @ApiPropertyOptional({ description: 'Optional uploaded image URL or storage reference' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  imageUrl?: string;
+
+  @ApiPropertyOptional({ default: false, description: 'Publish product on public Online Store' })
+  @IsOptional()
+  @IsBoolean()
+  isPublished?: boolean;
+
+  @ApiPropertyOptional({ description: 'URL-friendly slug for public storefront' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  slug?: string;
+
+  @ApiPropertyOptional({ description: 'Short summary for storefront cards' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(320)
+  shortDescription?: string;
+
+  @ApiPropertyOptional({ description: 'Structured specifications object' })
+  @IsOptional()
+  @IsObject()
+  specifications?: Record<string, unknown>;
 }
 
 export class UpdateProductDto {
@@ -94,6 +124,33 @@ export class UpdateProductDto {
   @IsOptional()
   @IsBoolean()
   isSerialTracked?: boolean;
+
+  @ApiPropertyOptional({ nullable: true, description: 'Image URL or null to remove' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  imageUrl?: string | null;
+
+  @ApiPropertyOptional({ description: 'Publish product on public Online Store' })
+  @IsOptional()
+  @IsBoolean()
+  isPublished?: boolean;
+
+  @ApiPropertyOptional({ description: 'URL-friendly slug for public storefront' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  slug?: string;
+
+  @ApiPropertyOptional({ description: 'Short summary for storefront cards' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(320)
+  shortDescription?: string;
+
+  @ApiPropertyOptional({ description: 'Structured specifications object' })
+  @IsOptional()
+  specifications?: Record<string, unknown>;
 }
 
 export class CreateVariantDto {
@@ -137,6 +194,26 @@ export class CreateVariantDto {
   @IsString()
   @MaxLength(500)
   imageUrl?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  isPublishedOnline?: boolean;
+
+  @ApiPropertyOptional({ enum: ['ETB', 'USD'], description: 'Currency of retailPrice and wholesalePrice' })
+  @IsOptional()
+  @IsIn(['ETB', 'USD'])
+  priceCurrency?: 'ETB' | 'USD';
+
+  @ApiPropertyOptional({ enum: ['ETB', 'USD'], description: 'Currency of costPrice' })
+  @IsOptional()
+  @IsIn(['ETB', 'USD'])
+  costCurrency?: 'ETB' | 'USD';
+
+  @ApiPropertyOptional({ nullable: true, description: 'Explicit ETB price for Online Store' })
+  @IsOptional()
+  @Matches(DECIMAL, { message: 'onlinePrice must be a valid decimal' })
+  onlinePrice?: string | null;
 }
 
 export class UpdateVariantDto {
@@ -184,6 +261,26 @@ export class UpdateVariantDto {
   @IsString()
   @MaxLength(500)
   imageUrl?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  isPublishedOnline?: boolean;
+
+  @ApiPropertyOptional({ enum: ['ETB', 'USD'] })
+  @IsOptional()
+  @IsIn(['ETB', 'USD'])
+  priceCurrency?: 'ETB' | 'USD';
+
+  @ApiPropertyOptional({ enum: ['ETB', 'USD'] })
+  @IsOptional()
+  @IsIn(['ETB', 'USD'])
+  costCurrency?: 'ETB' | 'USD';
+
+  @ApiPropertyOptional({ nullable: true, description: 'Explicit ETB price for Online Store' })
+  @IsOptional()
+  @Matches(DECIMAL, { message: 'onlinePrice must be a valid decimal' })
+  onlinePrice?: string | null;
 }
 
 export class UpdatePricesDto {
@@ -196,6 +293,11 @@ export class UpdatePricesDto {
   @IsOptional()
   @Matches(DECIMAL, { message: 'wholesalePrice must be a valid decimal' })
   wholesalePrice?: string;
+
+  @ApiPropertyOptional({ enum: ['ETB', 'USD'] })
+  @IsOptional()
+  @IsIn(['ETB', 'USD'])
+  priceCurrency?: 'ETB' | 'USD';
 }
 
 export class AddBarcodeDto {

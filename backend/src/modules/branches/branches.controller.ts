@@ -19,16 +19,22 @@ export class BranchesController {
 
   @Get()
   @RequirePermission('branches:read')
-  @ApiOperation({ summary: 'List branches with their warehouses' })
-  findAllBranches(@Query('includeInactive') includeInactive?: string) {
-    return this.branchesService.findAllBranches(includeInactive === 'true');
+  @ApiOperation({ summary: 'List branches with their warehouses (scoped by user branch access)' })
+  findAllBranches(
+    @CurrentUser() actor: UserPayload,
+    @Query('includeInactive') includeInactive?: string,
+  ) {
+    return this.branchesService.findAllBranches(includeInactive === 'true', actor);
   }
 
   @Get('warehouses')
   @RequirePermission('branches:read')
-  @ApiOperation({ summary: 'List warehouses (optionally filtered by branch)' })
-  findAllWarehouses(@Query('branchId') branchId?: string) {
-    return this.branchesService.findAllWarehouses(branchId);
+  @ApiOperation({ summary: 'List warehouses (optionally filtered by branch, scoped by user branch access)' })
+  findAllWarehouses(
+    @CurrentUser() actor: UserPayload,
+    @Query('branchId') branchId?: string,
+  ) {
+    return this.branchesService.findAllWarehouses(branchId, actor);
   }
 
   @Post('warehouses')

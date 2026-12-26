@@ -19,4 +19,10 @@ export const reportsService = {
     apiGet<Record<string,unknown>>('/reports/profitability', params as Record<string,unknown>),
   getBalances: (params?: { from?: string; to?: string }) =>
     apiGet<Record<string,unknown>>('/reports/balances', params as Record<string,unknown>),
+  getPurchaseReport: (params?: { from?: string; to?: string; supplierId?: string; branchId?: string; status?: string; page?: number; limit?: number }) =>
+    apiGet<Record<string,unknown>>('/reports/purchases', params as Record<string,unknown>),
+  getCustomerReport: (params?: { type?: string; page?: number; limit?: number }) =>
+    apiGet<Record<string,unknown>>('/reports/customers', params as Record<string,unknown>),
+  getSupplierReport: (params?: { page?: number; limit?: number }) =>
+    apiGet<Record<string,unknown>>('/reports/suppliers', params as Record<string,unknown>),
 };

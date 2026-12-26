@@ -12,13 +12,12 @@ import {
   ApiTags,
   ApiBearerAuth,
   ApiOperation,
-  ApiOkResponse,
 } from '@nestjs/swagger';
 import { UsersService } from './users.service';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { UserPayload } from '../../common/types/user-payload.type';
-import { PaginationDto } from '../../common/dto/pagination.dto';
+import { SearchListQueryDto } from '../../common/dto/list-query.dto';
 import {
   CreateUserDto,
   UpdateUserDto,
@@ -44,11 +43,8 @@ export class UsersController {
   @Get()
   @RequirePermission('users:read')
   @ApiOperation({ summary: 'List users (paginated, searchable)' })
-  findAll(
-    @Query() pagination: PaginationDto,
-    @Query('search') search?: string,
-  ) {
-    return this.usersService.findAll(pagination, search);
+  findAll(@Query() query: SearchListQueryDto) {
+    return this.usersService.findAll(query, query.search);
   }
 
   @Get(':id')
@@ -110,3 +106,4 @@ export class UsersController {
     return this.usersService.assignRoles(id, dto.roleNames, actor);
   }
 }
+

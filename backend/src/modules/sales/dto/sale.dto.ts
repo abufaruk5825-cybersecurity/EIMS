@@ -2,15 +2,12 @@ import {
   IsString,
   IsOptional,
   IsArray,
+  ArrayMinSize,
   IsIn,
   ValidateNested,
   Matches,
   MinLength,
   MaxLength,
-  IsNumber,
-  Min,
-  Max,
-  IsBoolean,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
@@ -52,6 +49,11 @@ export class SalePaymentDto {
   @Matches(DECIMAL, { message: 'amount must be a valid decimal' })
   amount: string;
 
+  @ApiPropertyOptional({ enum: ['ETB', 'USD'], description: 'Must match sale currency if provided' })
+  @IsOptional()
+  @IsIn(['ETB', 'USD'])
+  currency?: 'ETB' | 'USD';
+
   @ApiPropertyOptional({ description: 'Card/transfer reference' })
   @IsOptional()
   @IsString()
@@ -68,6 +70,11 @@ export class CreateSaleDto {
   @IsString()
   warehouseId: string;
 
+  @ApiPropertyOptional({ enum: ['ETB', 'USD'], description: 'Transaction currency (required for new multi-currency sales)' })
+  @IsOptional()
+  @IsIn(['ETB', 'USD'])
+  currency?: 'ETB' | 'USD';
+
   @ApiPropertyOptional({ description: 'Customer id; omit for walk-in sale' })
   @IsOptional()
   @IsString()
@@ -75,12 +82,14 @@ export class CreateSaleDto {
 
   @ApiProperty({ type: [SaleItemDto] })
   @IsArray()
+  @ArrayMinSize(1)
   @ValidateNested({ each: true })
   @Type(() => SaleItemDto)
   items: SaleItemDto[];
 
   @ApiProperty({ type: [SalePaymentDto] })
   @IsArray()
+  @ArrayMinSize(1)
   @ValidateNested({ each: true })
   @Type(() => SalePaymentDto)
   payments: SalePaymentDto[];
@@ -121,6 +130,7 @@ export class CreateReturnDto {
 
   @ApiProperty({ type: [ReturnItemDto] })
   @IsArray()
+  @ArrayMinSize(1)
   @ValidateNested({ each: true })
   @Type(() => ReturnItemDto)
   items: ReturnItemDto[];
@@ -136,3 +146,4 @@ export class CreateReturnDto {
   @IsIn(['CASH', 'CARD', 'BANK_TRANSFER', 'MOBILE_MONEY', 'OTHER'])
   refundMethod?: string;
 }
+

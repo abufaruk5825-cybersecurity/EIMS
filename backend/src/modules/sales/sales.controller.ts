@@ -11,8 +11,14 @@ import { SalesService } from './sales.service';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { UserPayload } from '../../common/types/user-payload.type';
-import { PaginationDto } from '../../common/dto/pagination.dto';
+import { SalesListQueryDto } from '../../common/dto/list-query.dto';
 import { CreateSaleDto, VoidSaleDto, CreateReturnDto } from './dto/sale.dto';
+
+function parsePositiveInt(raw: string | undefined, fallback: number, max = 100): number {
+  const n = raw ? parseInt(raw, 10) : fallback;
+  if (!Number.isFinite(n) || n < 1) return fallback;
+  return Math.min(n, max);
+}
 
 @ApiTags('sales')
 @ApiBearerAuth()
@@ -32,8 +38,8 @@ export class SalesController {
     return this.salesService.findAllReturns(
       saleId,
       branchId,
-      page ? parseInt(page) : 1,
-      limit ? parseInt(limit) : 20,
+      parsePositiveInt(page, 1, 10_000),
+      parsePositiveInt(limit, 20, 100),
     );
   }
 
@@ -50,14 +56,8 @@ export class SalesController {
   @Get()
   @RequirePermission('sales:read')
   @ApiOperation({ summary: 'List retail sales (paginated, filterable)' })
-  findAll(
-    @Query() pagination: PaginationDto,
-    @Query('branchId') branchId?: string,
-    @Query('customerId') customerId?: string,
-    @Query('from') from?: string,
-    @Query('to') to?: string,
-  ) {
-    return this.salesService.findAll(pagination, branchId, customerId, from, to);
+  findAll(@Query() query: SalesListQueryDto) {
+    return this.salesService.findAll(query, query.branchId, query.customerId, query.from, query.to);
   }
 
   @Post()

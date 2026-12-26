@@ -10,15 +10,22 @@ export interface AuthUser {
   permissions: string[];
   assignedBranchIds: string[];
   isGlobalScope: boolean;
+  mustChangePassword?: boolean;
 }
 
 interface AuthState {
   user: AuthUser | null;
   accessToken: string | null;
   isAuthenticated: boolean;
+  /** True while restoring a persisted session via the HttpOnly refresh cookie. */
+  isInitializing: boolean;
+  /** Monotonic counter invalidated on login/logout so stale refreshes cannot resurrect a session. */
+  sessionVersion: number;
 
   setAuth: (user: AuthUser, accessToken: string) => void;
   setAccessToken: (token: string) => void;
+  setInitializing: (isInitializing: boolean) => void;
+  clearMustChangePassword: () => void;
   clearAuth: () => void;
   hasPermission: (permission: string) => boolean;
 }
@@ -29,29 +36,60 @@ export const useAuthStore = create<AuthState>()(
       user: null,
       accessToken: null,
       isAuthenticated: false,
+      isInitializing: false,
+      sessionVersion: 0,
 
       setAuth: (user, accessToken) =>
-        set({ user, accessToken, isAuthenticated: true }),
+        set((state) => ({
+          user,
+          accessToken,
+          isAuthenticated: true,
+          isInitializing: false,
+          sessionVersion: state.sessionVersion + 1,
+        })),
 
-      setAccessToken: (accessToken) => set({ accessToken }),
+      setAccessToken: (accessToken) =>
+        set({
+          accessToken,
+          isAuthenticated: true,
+          isInitializing: false,
+        }),
+
+      setInitializing: (isInitializing) => set({ isInitializing }),
+
+      clearMustChangePassword: () =>
+        set((state) => ({
+          user: state.user ? { ...state.user, mustChangePassword: false } : null,
+        })),
 
       clearAuth: () =>
-        set({ user: null, accessToken: null, isAuthenticated: false }),
+        set((state) => ({
+          user: null,
+          accessToken: null,
+          isAuthenticated: false,
+          isInitializing: false,
+          sessionVersion: state.sessionVersion + 1,
+        })),
 
       hasPermission: (permission) => {
         const { user } = get();
         if (!user) return false;
-        return user.permissions.includes(permission);
+        return user.permissions.includes('*') || user.permissions.includes(permission);
       },
     }),
     {
       name: 'eims-auth',
-      // Only persist user info — not the access token (security)
+      // Only persist non-sensitive user metadata — never persist the access token
       partialize: (state) => ({
         user: state.user,
         isAuthenticated: state.isAuthenticated,
-        // accessToken intentionally NOT persisted
       }),
+      onRehydrateStorage: () => (state) => {
+        // Wait for silent refresh before allowing route guards to render or redirect
+        if (state?.isAuthenticated && !state.accessToken) {
+          state.setInitializing(true);
+        }
+      },
     },
   ),
 );

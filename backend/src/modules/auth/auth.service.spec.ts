@@ -124,5 +124,22 @@ describe('AuthService', () => {
     expect(result.user.permissions).toContain('users:read');
     expect(result.user.roles).toContain('ADMIN');
     expect(result.user.isGlobalScope).toBe(true);
+    expect(result.user.mustChangePassword).toBe(false);
+  });
+
+  it('returns mustChangePassword=true when user must change password on first login', async () => {
+    const hash = await argon2.hash('temp-password');
+    prisma.user.findUnique.mockResolvedValue(
+      buildUser({ passwordHash: hash, mustChangePassword: true }),
+    );
+    prisma.user.update.mockResolvedValue({});
+    prisma.refreshToken.create.mockResolvedValue({});
+
+    const result = await service.login({
+      email: 'admin@eims.local',
+      password: 'temp-password',
+    });
+
+    expect(result.user.mustChangePassword).toBe(true);
   });
 });

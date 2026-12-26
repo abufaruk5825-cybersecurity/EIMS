@@ -3,7 +3,6 @@ import {
   IsOptional,
   IsDateString,
   IsIn,
-  IsArray,
   IsBoolean,
   IsNumber,
   Min,
@@ -91,3 +90,4 @@ export class AuditReportFilterDto extends DateRangeDto {
   @ApiPropertyOptional({ default: 1 }) @IsOptional() @Type(() => Number) @IsNumber() @Min(1) page?: number;
   @ApiPropertyOptional({ default: 50 }) @IsOptional() @Type(() => Number) @IsNumber() @Min(1) limit?: number;
 }
+

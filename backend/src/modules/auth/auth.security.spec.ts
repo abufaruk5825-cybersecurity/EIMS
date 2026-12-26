@@ -44,7 +44,8 @@ describe('AuthService — Security', () => {
           provide: ConfigService,
           useValue: {
             get: jest.fn((key: string) => {
-              if (key === 'app.throttle.limit') return 10;
+              if (key === 'app.auth.maxFailedLogins') return 5;
+              if (key === 'app.auth.lockoutMinutes') return 15;
               return 'secret';
             }),
           },
@@ -63,22 +64,22 @@ describe('AuthService — Security', () => {
   });
 
   it('SEC-02: account locks after maxFailedLogins consecutive failures', async () => {
-    // threshold returned by config is 10; simulate 9 failures already counted
+    // threshold returned by config is 5; simulate 4 failures already counted
     const hash = await argon2.hash('correct');
     prisma.user.findUnique.mockResolvedValue({
       id: 'u-1', email: 'u@eims.local',
       passwordHash: hash, isActive: true,
-      failedLoginCount: 9, lockedUntil: null,
+      failedLoginCount: 4, lockedUntil: null,
       userRoles: [], branchAssignments: [],
     });
 
     await service.login({ email: 'u@eims.local', password: 'wrong' }).catch(() => {});
 
-    // The 10th failure should trigger a lock
+    // The 5th failure should trigger a lock
     expect(prisma.user.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          failedLoginCount: 10,
+          failedLoginCount: 5,
           lockedUntil: expect.any(Date),
         }),
       }),
@@ -151,6 +152,44 @@ describe('AuthService — Security', () => {
       user: { isActive: true, userRoles: [], branchAssignments: [] },
     });
     await expect(service.refresh('plaintoken')).rejects.toThrow(UnauthorizedException);
+  });
+
+  it('SEC-07b: valid refresh rotates token and returns current user profile', async () => {
+    prisma.refreshToken.findUnique.mockResolvedValue({
+      id: 'rt-valid',
+      userId: 'u-1',
+      token: 'hash',
+      revokedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+      user: {
+        id: 'u-1',
+        email: 'admin@eims.local',
+        passwordHash: 'hash',
+        firstName: 'System',
+        lastName: 'Admin',
+        isActive: true,
+        mustChangePassword: false,
+        failedLoginCount: 0,
+        lockedUntil: null,
+        userRoles: [{ role: { name: 'ADMIN', rolePermissions: [{ permission: 'users:read' }] } }],
+        branchAssignments: [],
+      },
+    });
+    const res = await service.refresh('plaintoken', '127.0.0.1');
+    expect(res.accessToken).toBe('tok');
+    expect(res.refreshToken).toBeTruthy();
+    expect(res.refreshToken).not.toBe('plaintoken');
+    expect(res.user).toMatchObject({
+      id: 'u-1',
+      email: 'admin@eims.local',
+      roles: ['ADMIN'],
+      permissions: ['users:read'],
+      isGlobalScope: true,
+      mustChangePassword: false,
+    });
+    expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'rt-valid', revokedAt: null } }),
+    );
   });
 
   it('SEC-08: change-password with wrong current password is rejected', async () => {

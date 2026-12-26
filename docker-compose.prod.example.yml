@@ -1,0 +1,76 @@
+# Reference production compose template (NOT deployed; configure real secrets outside Git)
+# Terminate HTTPS/TLS in front of frontend:80 using Caddy, Traefik, Nginx TLS, or a cloud load balancer.
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: eims_prod
+      POSTGRES_USER: eims_app
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    # Do NOT publish port 5432 publicly on production hosts.
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U eims_app -d eims_prod"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      TRUST_PROXY: "1"
+      # Provide a URL-encoded DATABASE_URL explicitly so reserved characters (@, :, /, ?)
+      # in the password never break URI parsing.
+      DATABASE_URL: ${DATABASE_URL:?set URL-encoded postgresql://eims_app:...@postgres:5432/eims_prod}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET (>= 32 chars)}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET (>= 32 chars)}
+      CUSTOMER_JWT_ACCESS_SECRET: ${CUSTOMER_JWT_ACCESS_SECRET:?set CUSTOMER_JWT_ACCESS_SECRET (>= 32 chars)}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?set HTTPS ALLOWED_ORIGINS}
+      # Online Store stays disabled until separate activation approval
+      CHAPA_SECRET_KEY: ""
+      CHAPA_WEBHOOK_SECRET: ""
+    volumes:
+      - uploads:/app/uploads
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/v1/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      # Bind localhost-only behind your TLS reverse proxy (Caddy/Nginx/ALB)
+      - "127.0.0.1:8080:80"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  pgdata:
+  uploads:

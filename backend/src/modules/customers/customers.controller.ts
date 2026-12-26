@@ -4,11 +4,12 @@ import { CustomersService } from './customers.service';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { UserPayload } from '../../common/types/user-payload.type';
-import { PaginationDto } from '../../common/dto/pagination.dto';
+import { CustomerListQueryDto } from '../../common/dto/list-query.dto';
 import {
   CreateCustomerDto,
   UpdateCustomerDto,
   UpdateCreditDto,
+  UpsertCustomerCreditLimitDto,
 } from './dto/customer.dto';
 
 @ApiTags('customers')
@@ -20,12 +21,8 @@ export class CustomersController {
   @Get()
   @RequirePermission('customers:read')
   @ApiOperation({ summary: 'List customers' })
-  findAll(
-    @Query() pagination: PaginationDto,
-    @Query('search') search?: string,
-    @Query('type') type?: string,
-  ) {
-    return this.customersService.findAll(pagination, search, type);
+  findAll(@Query() query: CustomerListQueryDto) {
+    return this.customersService.findAll(query, query.search, query.type);
   }
 
   @Get(':id')
@@ -69,5 +66,16 @@ export class CustomersController {
     @CurrentUser() actor: UserPayload,
   ) {
     return this.customersService.updateCredit(id, dto, actor);
+  }
+
+  @Patch(':id/credit-limits')
+  @RequirePermission('customers:credit')
+  @ApiOperation({ summary: 'Create or update a currency-specific customer credit limit (ETB or USD)' })
+  upsertCreditLimit(
+    @Param('id') id: string,
+    @Body() dto: UpsertCustomerCreditLimitDto,
+    @CurrentUser() actor: UserPayload,
+  ) {
+    return this.customersService.upsertCreditLimit(id, dto, actor);
   }
 }

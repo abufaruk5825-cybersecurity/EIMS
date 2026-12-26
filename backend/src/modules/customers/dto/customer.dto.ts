@@ -62,6 +62,11 @@ export class CreateCustomerDto {
   @Matches(DECIMAL, { message: 'creditLimit must be a valid decimal (e.g. 5000.00)' })
   creditLimit?: string;
 
+  @ApiPropertyOptional({ enum: ['ETB', 'USD'], description: 'Currency of credit limit' })
+  @IsOptional()
+  @IsIn(['ETB', 'USD'])
+  creditCurrency?: 'ETB' | 'USD';
+
   @ApiPropertyOptional({ default: 0 })
   @IsOptional()
   @Type(() => Number)
@@ -114,6 +119,28 @@ export class UpdateCustomerDto {
 
 export class UpdateCreditDto {
   @ApiProperty({ example: '10000.00' })
+  @Matches(DECIMAL, { message: 'creditLimit must be a valid decimal' })
+  creditLimit: string;
+
+  @ApiPropertyOptional({ enum: ['ETB', 'USD'], description: 'Currency of credit limit' })
+  @IsOptional()
+  @IsIn(['ETB', 'USD'])
+  creditCurrency?: 'ETB' | 'USD';
+
+  @ApiPropertyOptional({ default: 0 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  paymentTermDays?: number;
+}
+
+export class UpsertCustomerCreditLimitDto {
+  @ApiProperty({ enum: ['ETB', 'USD'], description: 'Currency for this credit limit' })
+  @IsIn(['ETB', 'USD'])
+  currency: 'ETB' | 'USD';
+
+  @ApiProperty({ example: '25000.00' })
   @Matches(DECIMAL, { message: 'creditLimit must be a valid decimal' })
   creditLimit: string;
 

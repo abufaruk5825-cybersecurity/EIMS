@@ -4,7 +4,7 @@ import { SuppliersService } from './suppliers.service';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { UserPayload } from '../../common/types/user-payload.type';
-import { PaginationDto } from '../../common/dto/pagination.dto';
+import { SearchListQueryDto } from '../../common/dto/list-query.dto';
 import { CreateSupplierDto, UpdateSupplierDto } from './dto/supplier.dto';
 
 @ApiTags('suppliers')
@@ -16,8 +16,8 @@ export class SuppliersController {
   @Get()
   @RequirePermission('suppliers:read')
   @ApiOperation({ summary: 'List suppliers' })
-  findAll(@Query() pagination: PaginationDto, @Query('search') search?: string) {
-    return this.suppliersService.findAll(pagination, search);
+  findAll(@Query() query: SearchListQueryDto) {
+    return this.suppliersService.findAll(query, query.search);
   }
 
   @Get(':id')

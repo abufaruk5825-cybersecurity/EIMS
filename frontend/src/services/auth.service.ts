@@ -3,7 +3,6 @@ import { AuthUser } from '../store/auth.store';
 
 export interface LoginResponse {
   accessToken: string;
-  refreshToken: string;
   user: AuthUser;
 }
 
@@ -16,8 +15,8 @@ export const authService = {
     return response.data.data;
   },
 
-  logout: async (refreshToken: string): Promise<void> => {
-    await api.post('/auth/logout', { refreshToken });
+  logout: async (): Promise<void> => {
+    await api.post('/auth/logout', {});
   },
 
   getProfile: async (): Promise<AuthUser> => {

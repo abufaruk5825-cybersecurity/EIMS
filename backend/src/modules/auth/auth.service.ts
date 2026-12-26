@@ -30,6 +30,7 @@ interface UserWithAuth {
   firstName: string;
   lastName: string;
   isActive: boolean;
+  mustChangePassword?: boolean;
   failedLoginCount: number;
   lockedUntil: Date | null;
   userRoles: Array<{
@@ -75,11 +76,12 @@ export class AuthService {
     // Verify password
     const passwordValid = await argon2.verify(user.passwordHash, dto.password);
     if (!passwordValid) {
-      const maxFailures = this.config.get<number>('app.throttle.limit') ?? 10;
+      const maxFailures = this.config.get<number>('app.auth.maxFailedLogins') ?? 5;
+      const lockoutMinutes = this.config.get<number>('app.auth.lockoutMinutes') ?? 15;
       const newCount = user.failedLoginCount + 1;
       const lockUntil =
         newCount >= maxFailures
-          ? new Date(Date.now() + 15 * 60 * 1000) // 15 min lockout
+          ? new Date(Date.now() + lockoutMinutes * 60 * 1000)
           : null;
 
       await this.prisma.user.update({
@@ -150,11 +152,14 @@ export class AuthService {
       throw new ForbiddenException('Account is deactivated');
     }
 
-    // Rotate: revoke old token
-    await this.prisma.refreshToken.update({
-      where: { id: stored.id },
+    // Rotate: revoke old token atomically to prevent concurrent replay
+    const revoked = await this.prisma.refreshToken.updateMany({
+      where: { id: stored.id, revokedAt: null },
       data: { revokedAt: new Date() },
     });
+    if (revoked.count === 0) {
+      throw new UnauthorizedException('Invalid or expired refresh token');
+    }
 
     const profile = this.buildProfile(stored.user);
     const accessToken = this.signAccessToken(profile.payload);
@@ -163,16 +168,18 @@ export class AuthService {
       ipAddress,
     );
 
-    return { accessToken, refreshToken: newRefreshToken };
+    return { accessToken, refreshToken: newRefreshToken, user: profile.publicUser };
   }
 
   // ── Logout ───────────────────────────────────────────────────────────────
   async logout(plainToken: string, actor: UserPayload) {
-    const tokenHash = this.hashToken(plainToken);
-    await this.prisma.refreshToken.updateMany({
-      where: { token: tokenHash, revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
+    if (plainToken) {
+      const tokenHash = this.hashToken(plainToken);
+      await this.prisma.refreshToken.updateMany({
+        where: { token: tokenHash, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    }
 
     await this.audit.log({
       actor: { id: actor.sub, email: actor.email },
@@ -195,6 +202,7 @@ export class AuthService {
         lastName: true,
         phone: true,
         isActive: true,
+        mustChangePassword: true,
         lastLoginAt: true,
         createdAt: true,
         userRoles: { select: { role: { select: { name: true } } } },
@@ -276,17 +284,16 @@ export class AuthService {
         permissions,
         assignedBranchIds,
         isGlobalScope,
+        mustChangePassword: Boolean(user.mustChangePassword),
       },
     };
   }
 
   private signAccessToken(payload: UserPayload): string {
     const secret = this.config.get<string>('app.jwt.accessSecret');
-    const expiresIn = this.config.get<string>('app.jwt.accessExpiresIn', '15m');
-    return this.jwt.sign(
-      payload as unknown as object,
-      { secret, expiresIn: expiresIn as unknown as number },
-    );
+    const expiresIn = this.config.get<string>('app.jwt.accessExpiresIn') ?? '15m';
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return this.jwt.sign(payload as any, { secret, expiresIn } as any);
   }
 
   private hashToken(token: string): string {

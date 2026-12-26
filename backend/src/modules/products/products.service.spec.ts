@@ -108,6 +108,36 @@ describe('ProductsService', () => {
         expect.objectContaining({ action: 'PRODUCT_CREATED' }),
       );
     });
+
+    it('persists optional storefront fields safely with isPublished=false', async () => {
+      prisma.category.findUnique.mockResolvedValue({ id: 'c-1' });
+      prisma.brand.findUnique.mockResolvedValue({ id: 'b-1' });
+      prisma.product.create.mockResolvedValue({ id: 'p-2', name: 'Pixel 9', isPublished: false });
+
+      await service.createProduct(
+        {
+          categoryId: 'c-1',
+          brandId: 'b-1',
+          name: 'Pixel 9',
+          isPublished: false,
+          slug: '  Pixel-9! ',
+          shortDescription: '  Flagship phone  ',
+          specifications: { RAM: '12GB' },
+        },
+        actor,
+      );
+
+      expect(prisma.product.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          name: 'Pixel 9',
+          isPublished: false,
+          publishedAt: null,
+          slug: 'pixel-9',
+          shortDescription: 'Flagship phone',
+          specifications: { RAM: '12GB' },
+        }),
+      });
+    });
   });
 
   describe('createVariant', () => {

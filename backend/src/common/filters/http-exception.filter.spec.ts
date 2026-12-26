@@ -74,6 +74,23 @@ describe('HttpExceptionFilter', () => {
     expect((body.error as Record<string, string>).code).toBe('NOT_FOUND');
   });
 
+  it('maps Prisma P2003 foreign-key violation to 400 with a clear message', () => {
+    const host = makeHost(statusMock, jsonMock);
+    filter.catch({ code: 'P2003' }, host);
+    expect(statusMock).toHaveBeenCalledWith(400);
+    const body = jsonMock.mock.calls[0][0] as Record<string, unknown>;
+    expect((body.error as Record<string, string>).code).toBe('FOREIGN_KEY_VIOLATION');
+    expect(body.message).not.toBe('An unexpected error occurred');
+  });
+
+  it('handles P2002 when meta.target is a string instead of an array', () => {
+    const host = makeHost(statusMock, jsonMock);
+    filter.catch({ code: 'P2002', meta: { target: 'users_email_key' } }, host);
+    expect(statusMock).toHaveBeenCalledWith(409);
+    const body = jsonMock.mock.calls[0][0] as Record<string, unknown>;
+    expect(body.message).toContain('users_email_key');
+  });
+
   it('maps PrismaClientValidationError to 400', () => {
     const host = makeHost(statusMock, jsonMock);
     filter.catch({ name: 'PrismaClientValidationError' }, host);

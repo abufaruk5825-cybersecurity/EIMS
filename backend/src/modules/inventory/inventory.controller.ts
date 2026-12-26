@@ -10,6 +10,17 @@ import {
   SubmitCountItemsDto,
   StockMovementFilterDto,
 } from './dto/inventory.dto';
+import {
+  CreateStockTransferDto,
+  DispatchStockTransferDto,
+  ReceiveStockTransferDto,
+} from './dto/transfer.dto';
+
+function parsePositiveInt(raw: string | undefined, fallback: number, max = 100): number {
+  const n = raw ? parseInt(raw, 10) : fallback;
+  if (!Number.isFinite(n) || n < 1) return fallback;
+  return Math.min(n, max);
+}
 
 @ApiTags('inventory')
 @ApiBearerAuth()
@@ -31,8 +42,8 @@ export class InventoryController {
     return this.inventoryService.getStockBalances(
       warehouseId,
       categoryId,
-      page ? parseInt(page) : 1,
-      limit ? parseInt(limit) : 50,
+      parsePositiveInt(page, 1, 10_000),
+      parsePositiveInt(limit, 50, 100),
     );
   }
 
@@ -56,8 +67,8 @@ export class InventoryController {
   ) {
     return this.inventoryService.getLowStockAlerts(
       warehouseId,
-      page ? parseInt(page) : 1,
-      limit ? parseInt(limit) : 50,
+      parsePositiveInt(page, 1, 10_000),
+      parsePositiveInt(limit, 50, 100),
     );
   }
 
@@ -94,8 +105,8 @@ export class InventoryController {
   ) {
     return this.inventoryService.listStockCounts(
       warehouseId,
-      page ? parseInt(page) : 1,
-      limit ? parseInt(limit) : 20,
+      parsePositiveInt(page, 1, 10_000),
+      parsePositiveInt(limit, 20, 100),
     );
   }
 
@@ -146,5 +157,77 @@ export class InventoryController {
   @ApiOperation({ summary: 'Reject count' })
   rejectCount(@Param('id') id: string, @CurrentUser() actor: UserPayload) {
     return this.inventoryService.rejectCount(id, actor);
+  }
+
+  // ── Stock Transfers ───────────────────────────────────────────────────────
+
+  @Get('transfers')
+  @RequirePermission('inventory:read')
+  @ApiOperation({ summary: 'List warehouse stock transfers' })
+  listTransfers(
+    @Query('warehouseId') warehouseId?: string,
+    @Query('status') status?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.inventoryService.listTransfers(
+      warehouseId,
+      status,
+      page ? parseInt(page, 10) : 1,
+      limit ? parseInt(limit, 10) : 20,
+    );
+  }
+
+  @Post('transfers')
+  @RequirePermission('inventory:transfer')
+  @ApiOperation({ summary: 'Create a draft warehouse stock transfer' })
+  createTransfer(
+    @Body() dto: CreateStockTransferDto,
+    @CurrentUser() actor: UserPayload,
+  ) {
+    return this.inventoryService.createTransfer(dto, actor);
+  }
+
+  @Get('transfers/:id')
+  @RequirePermission('inventory:read')
+  @ApiOperation({ summary: 'Stock transfer detail with items' })
+  getTransfer(@Param('id') id: string) {
+    return this.inventoryService.getTransfer(id);
+  }
+
+  @Post('transfers/:id/confirm')
+  @RequirePermission('inventory:transfer')
+  @ApiOperation({ summary: 'Confirm a draft stock transfer' })
+  confirmTransfer(@Param('id') id: string, @CurrentUser() actor: UserPayload) {
+    return this.inventoryService.confirmTransfer(id, actor);
+  }
+
+  @Post('transfers/:id/dispatch')
+  @RequirePermission('inventory:transfer')
+  @ApiOperation({ summary: 'Dispatch transfer — moves stock from source ON_HAND to destination IN_TRANSIT' })
+  dispatchTransfer(
+    @Param('id') id: string,
+    @Body() dto: DispatchStockTransferDto,
+    @CurrentUser() actor: UserPayload,
+  ) {
+    return this.inventoryService.dispatchTransfer(id, dto, actor);
+  }
+
+  @Post('transfers/:id/receive')
+  @RequirePermission('inventory:transfer')
+  @ApiOperation({ summary: 'Receive transfer — moves IN_TRANSIT to ON_HAND and routes shortage to QUARANTINE' })
+  receiveTransfer(
+    @Param('id') id: string,
+    @Body() dto: ReceiveStockTransferDto,
+    @CurrentUser() actor: UserPayload,
+  ) {
+    return this.inventoryService.receiveTransfer(id, dto, actor);
+  }
+
+  @Post('transfers/:id/cancel')
+  @RequirePermission('inventory:transfer')
+  @ApiOperation({ summary: 'Cancel a draft or confirmed stock transfer' })
+  cancelTransfer(@Param('id') id: string, @CurrentUser() actor: UserPayload) {
+    return this.inventoryService.cancelTransfer(id, actor);
   }
 }

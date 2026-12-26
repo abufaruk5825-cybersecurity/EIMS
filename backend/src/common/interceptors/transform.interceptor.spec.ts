@@ -41,4 +41,32 @@ describe('TransformInterceptor', () => {
       done();
     });
   });
+
+  it('lifts paginated { data, meta } payloads without double-wrapping', (done) => {
+    const paged = {
+      data: [{ id: '1' }],
+      meta: { page: 1, limit: 20, total: 1, totalPages: 1 },
+    };
+    const handler = { handle: () => of(paged) };
+    interceptor.intercept(mockCtx, handler).subscribe((result) => {
+      expect(result.success).toBe(true);
+      expect(Array.isArray(result.data)).toBe(true);
+      expect(result.meta).toEqual(paged.meta);
+      done();
+    });
+  });
+
+  it('keeps report objects with extra keys (e.g. summary/note) nested under data', (done) => {
+    const report = {
+      summary: { totalRevenue: '100.0000' },
+      data: [{ id: '1' }],
+      meta: { page: 1, limit: 50, total: 1, totalPages: 1 },
+    };
+    const handler = { handle: () => of(report) };
+    interceptor.intercept(mockCtx, handler).subscribe((result) => {
+      expect(result.success).toBe(true);
+      expect((result.data as typeof report).summary.totalRevenue).toBe('100.0000');
+      done();
+    });
+  });
 });

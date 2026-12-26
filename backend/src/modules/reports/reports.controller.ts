@@ -2,6 +2,8 @@ import { Controller, Get, Query } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { ReportsService } from './reports.service';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { UserPayload } from '../../common/types/user-payload.type';
 import {
   SalesReportFilterDto,
   WholesaleReportFilterDto,
@@ -24,13 +26,14 @@ export class ReportsController {
 
   @Get('dashboard')
   @RequirePermission('reports:read')
-  @ApiOperation({ summary: 'Dashboard KPI summary — live data, no hardcoded figures' })
+  @ApiOperation({ summary: 'Dashboard KPI summary — live data, scoped by branch and user permissions' })
   dashboard(
+    @CurrentUser() actor: UserPayload,
     @Query('branchId') branchId?: string,
     @Query('from') from?: string,
     @Query('to') to?: string,
   ) {
-    return this.reportsService.dashboardSummary(branchId, from, to);
+    return this.reportsService.dashboardSummary(branchId, from, to, actor);
   }
 
   // ── Retail ────────────────────────────────────────────────────────────────

@@ -27,6 +27,7 @@ import {
   availableToSellForUpdate,
   applyStockDelta,
 } from '../../common/utils/sequence.util';
+import { assertSameCurrency } from '../../common/utils/currency.util';
 
 /** Valid forward state transitions from each status */
 const ALLOWED_TRANSITIONS: Record<string, string[]> = {
@@ -71,6 +72,7 @@ export class RepairService {
           branchId: dto.branchId,
           createdById: actor.sub,
           status: 'INTAKE_RECEIVED',
+          ...(dto.currency ? { currency: dto.currency } : {}),
           deviceBrand: dto.deviceBrand,
           deviceModel: dto.deviceModel,
           deviceSerial: dto.deviceSerial,
@@ -357,7 +359,7 @@ export class RepairService {
           partsTotal = partsTotal.plus(qty.times(unitCost));
 
           // Write reservation record
-          const part_record = await tx.repairJobPart.create({
+          await tx.repairJobPart.create({
             data: {
               repairJobId: id,
               variantId: part.variantId,
@@ -385,22 +387,25 @@ export class RepairService {
             },
           });
 
-          // Update balance: move from onHand to repairResvQty
+          // Reserve stock: increment repairResvQty only (available = onHand - reserved - repairResv)
           await applyStockDelta(tx as never, part.variantId, dto.warehouseId, {
-            onHandQty: qty.negated().toNumber(),
             repairResvQty: qty.toNumber(),
           });
 
           created.push({ variantId: part.variantId, quantity: qty.toFixed(4) });
         }
 
-        // Update job status and estimated total
-        const existingLabour = new Decimal(String(job.labourCharge));
+        // Update job status and accumulate estimated total (do not overwrite earlier parts)
+        const baseEstimate = new Decimal(String(job.estimatedTotal)).gte(
+          new Decimal(String(job.labourCharge)),
+        )
+          ? new Decimal(String(job.estimatedTotal))
+          : new Decimal(String(job.labourCharge));
         await tx.repairJob.update({
           where: { id },
           data: {
             status: 'PARTS_RESERVED',
-            estimatedTotal: existingLabour.plus(partsTotal).toFixed(4),
+            estimatedTotal: baseEstimate.plus(partsTotal).toFixed(4),
           },
         });
 
@@ -426,7 +431,7 @@ export class RepairService {
     const job = await this.prisma.repairJob.findUnique({
       where: { id },
       include: {
-        parts: { where: { movementType: 'RESERVATION' } },
+        parts: true,
       },
     });
 
@@ -438,11 +443,19 @@ export class RepairService {
       );
     }
 
-    // Build a map of reserved quantities per variant (from RESERVATION records)
+    // Build a map of net active reserved quantities per variant (RESERVATION - CONSUMPTION - RELEASE)
     const reservedMap = new Map<string, Decimal>();
     for (const rp of job.parts) {
       const existing = reservedMap.get(rp.variantId) ?? new Decimal(0);
-      reservedMap.set(rp.variantId, existing.plus(String(rp.quantity)));
+      if (rp.movementType === 'RESERVATION') {
+        reservedMap.set(rp.variantId, existing.plus(String(rp.quantity)));
+      } else if (
+        rp.movementType === 'CONSUMPTION' ||
+        rp.movementType === 'RESERVATION_RELEASE'
+      ) {
+        const next = existing.minus(String(rp.quantity));
+        reservedMap.set(rp.variantId, next.isNegative() ? new Decimal(0) : next);
+      }
     }
 
     // Pre-check variant existence
@@ -482,6 +495,10 @@ export class RepairService {
           }
 
           const unitCost = new Decimal(String(variant.costPrice));
+          const partCurrency =
+            (variant as { costCurrency?: string | null; priceCurrency?: string | null }).costCurrency ??
+            (variant as { priceCurrency?: string | null }).priceCurrency ??
+            null;
 
           // Write consumption record
           const movement = await tx.stockMovement.create({
@@ -506,26 +523,23 @@ export class RepairService {
               movementType: 'CONSUMPTION',
               quantity: qty.toFixed(4),
               unitCostSnapshot: unitCost.toFixed(4),
+              ...(partCurrency ? { unitCostCurrency: partCurrency as never } : {}),
               stockMovementId: movement.id,
               notes: part.notes,
               recordedById: actor.sub,
             },
           });
 
-          // If consuming from reservation: reduce repairResvQty
+          // Consume stock: always decrement onHandQty by full qty, and clear used repairResvQty
           const fromReservation = Decimal.min(qty, reserved);
-          const fromOnHand = qty.minus(fromReservation);
+          reservedMap.set(part.variantId, reserved.minus(fromReservation));
 
-          if (fromReservation.gt(0)) {
-            await applyStockDelta(tx as never, part.variantId, dto.warehouseId, {
-              repairResvQty: fromReservation.negated().toNumber(),
-            });
-          }
-          if (fromOnHand.gt(0)) {
-            await applyStockDelta(tx as never, part.variantId, dto.warehouseId, {
-              onHandQty: fromOnHand.negated().toNumber(),
-            });
-          }
+          await applyStockDelta(tx as never, part.variantId, dto.warehouseId, {
+            onHandQty: qty.negated().toNumber(),
+            ...(fromReservation.gt(0)
+              ? { repairResvQty: fromReservation.negated().toNumber() }
+              : {}),
+          });
 
           consumed.push({ variantId: part.variantId, quantity: qty.toFixed(4) });
         }
@@ -559,19 +573,38 @@ export class RepairService {
     warehouseId: string,
     actor: UserPayload,
   ) {
-    const reservations = await this.prisma.repairJobPart.findMany({
-      where: { repairJobId: jobId, movementType: 'RESERVATION' },
+    const allParts = await this.prisma.repairJobPart.findMany({
+      where: { repairJobId: jobId },
     });
 
-    for (const res of reservations) {
-      const qty = new Decimal(String(res.quantity));
+    // Net out already-consumed and already-released quantities per variant
+    const netByVariant = new Map<string, { qty: Decimal; unitCostSnapshot: unknown }>();
+    for (const p of allParts) {
+      const entry = netByVariant.get(p.variantId) ?? {
+        qty: new Decimal(0),
+        unitCostSnapshot: p.unitCostSnapshot,
+      };
+      if (p.movementType === 'RESERVATION') {
+        entry.qty = entry.qty.plus(String(p.quantity));
+        entry.unitCostSnapshot = p.unitCostSnapshot;
+      } else if (
+        p.movementType === 'CONSUMPTION' ||
+        p.movementType === 'RESERVATION_RELEASE'
+      ) {
+        entry.qty = entry.qty.minus(String(p.quantity));
+      }
+      netByVariant.set(p.variantId, entry);
+    }
+
+    for (const [variantId, { qty, unitCostSnapshot }] of netByVariant.entries()) {
+      if (qty.lte(0)) continue;
 
       await this.prisma.stockMovement.create({
         data: {
-          variantId: res.variantId,
+          variantId,
           warehouseId,
           movementType: 'REPAIR_RESERVATION_RELEASE',
-          quantity: qty.toFixed(4), // positive = back to onHand
+          quantity: qty.toFixed(4), // positive = released back to available
           fromState: 'RESERVED_FOR_REPAIR',
           toState: 'ON_HAND',
           sourceType: 'REPAIR',
@@ -582,18 +615,18 @@ export class RepairService {
         },
       });
 
-      await applyStockDelta(this.prisma as never, res.variantId, warehouseId, {
+      // Release reservation: decrement repairResvQty only (onHand was never decremented)
+      await applyStockDelta(this.prisma as never, variantId, warehouseId, {
         repairResvQty: qty.negated().toNumber(),
-        onHandQty: qty.toNumber(),
       });
 
       await this.prisma.repairJobPart.create({
         data: {
           repairJobId: jobId,
-          variantId: res.variantId,
+          variantId,
           movementType: 'RESERVATION_RELEASE',
           quantity: qty.toFixed(4),
-          unitCostSnapshot: res.unitCostSnapshot,
+          unitCostSnapshot: unitCostSnapshot as never,
           notes: 'Released — job cancelled',
           recordedById: actor.sub,
         },
@@ -674,7 +707,16 @@ export class RepairService {
     }
 
     // Calculate parts total from CONSUMPTION records
+    const jobCurrency = (job as { currency?: string | null }).currency ?? null;
     const consumptions = job.parts.filter((p) => p.movementType === 'CONSUMPTION');
+    for (const p of consumptions) {
+      const partCurrency = (p as { unitCostCurrency?: string | null }).unitCostCurrency ?? null;
+      if (jobCurrency && partCurrency && partCurrency !== jobCurrency) {
+        throw new BadRequestException(
+          `Cannot auto-invoice part ${p.variantId}: part cost is in ${partCurrency} while repair job is billed in ${jobCurrency}. Align currency or bill explicitly before invoicing.`,
+        );
+      }
+    }
     const partsTotal = consumptions.reduce(
       (sum, p) =>
         sum.plus(new Decimal(String(p.unitCostSnapshot)).times(String(p.quantity))),
@@ -692,6 +734,7 @@ export class RepairService {
         data: {
           repairJobId: id,
           invoiceNumber,
+          ...(jobCurrency ? { currency: jobCurrency as never } : {}),
           status: 'ISSUED',
           partsTotal: partsTotal.toFixed(4),
           labourCharge: labourCharge.toFixed(4),
@@ -735,6 +778,11 @@ export class RepairService {
       throw new BadRequestException('Cannot record payment on a voided invoice');
     }
 
+    const invCurrency = (invoice as { currency?: string | null }).currency ?? null;
+    if (invCurrency && dto.currency) {
+      assertSameCurrency(invCurrency, dto.currency, 'repair payment');
+    }
+
     const amount = new Decimal(dto.amount);
     const totalInv = new Decimal(String(invoice.total));
     const paidSoFar = new Decimal(String(invoice.paidAmount));
@@ -755,6 +803,7 @@ export class RepairService {
           invoiceId,
           method: dto.method as never,
           amount: amount.toFixed(4),
+          ...(invCurrency ? { currency: invCurrency as never } : {}),
           reference: dto.reference ?? null,
           recordedById: actor.sub,
         },
@@ -878,3 +927,4 @@ export class RepairService {
     });
   }
 }
+

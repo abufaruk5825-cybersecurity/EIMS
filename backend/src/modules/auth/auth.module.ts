@@ -11,17 +11,15 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
   imports: [
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.registerAsync({
-      useFactory: (config: ConfigService) => ({
-        secret: config.get<string>('app.jwt.accessSecret'),
-        signOptions: {
-          expiresIn: config.get<string>(
-            'app.jwt.accessExpiresIn',
-            '15m',
-          ) as unknown as number,
-        },
-      }),
+      useFactory: (config: ConfigService) => {
+        const expiresIn = config.get<string>('app.jwt.accessExpiresIn') ?? '15m';
+        const secret = config.get<string>('app.jwt.accessSecret') ?? '';
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        return { secret, signOptions: { expiresIn } } as any;
+      },
       inject: [ConfigService],
-    }),  ],
+    }),
+  ],
   controllers: [AuthController],
   providers: [AuthService, JwtStrategy, JwtAuthGuard],
   exports: [AuthService, JwtAuthGuard, JwtModule],

@@ -20,7 +20,10 @@ import { WholesaleModule } from './modules/wholesale/wholesale.module';
 import { RepairModule } from './modules/repair/repair.module';
 import { ReportsModule } from './modules/reports/reports.module';
 import { SettingsModule } from './modules/settings/settings.module';
+import { StorefrontModule } from './modules/storefront/storefront.module';
+import { HealthModule } from './modules/health/health.module';
 import appConfig from './config/app.config';
+import { validateEnv } from './config/env.validation';
 
 @Module({
   imports: [
@@ -28,14 +31,16 @@ import appConfig from './config/app.config';
     ConfigModule.forRoot({
       isGlobal: true,
       load: [appConfig],
+      validate: validateEnv,
       envFilePath: '.env',
       expandVariables: true,
     }),
 
     // ── Rate limiting ────────────────────────────────────────────────────
+    // Keep global API limit at 100/min/IP; strict auth brute-force limits (10/min)
+    // are applied explicitly via @Throttle({ default: ... }) on login/register/forgot-password.
     ThrottlerModule.forRoot([
       { name: 'default', ttl: 60000, limit: 100 },
-      { name: 'auth', ttl: 60000, limit: 10 },
     ]),
 
     // ── Core infrastructure ──────────────────────────────────────────────
@@ -57,6 +62,8 @@ import appConfig from './config/app.config';
     RepairModule,
     ReportsModule,
     SettingsModule,
+    StorefrontModule,
+    HealthModule,
   ],
   providers: [
     // Global guard chain: throttle → JWT → RBAC (deny by default)

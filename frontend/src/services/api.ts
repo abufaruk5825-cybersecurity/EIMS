@@ -3,7 +3,7 @@
  *
  * - Centralises base URL, auth headers, and error normalisation
  * - Automatically attaches Bearer token from auth store
- * - Handles 401 → token refresh → retry once
+ * - Handles 401 → shared single-flight token refresh → retry once
  * - Throws ApiError with structured fields for all non-2xx responses
  */
 import axios, {
@@ -12,6 +12,7 @@ import axios, {
   InternalAxiosRequestConfig,
 } from 'axios';
 import { useAuthStore } from '../store/auth.store';
+import { refreshAccessToken } from './authRefresh';
 
 const BASE_URL = '/api/v1';
 
@@ -52,49 +53,30 @@ function createApiClient(): AxiosInstance {
   );
 
   // ── Response interceptor — normalise errors, handle 401 ──────────────
-  let isRefreshing = false;
-  let refreshQueue: Array<(token: string) => void> = [];
-
   client.interceptors.response.use(
     (response) => response,
     async (error: AxiosError) => {
-      const original = error.config as InternalAxiosRequestConfig & {
-        _retry?: boolean;
-      };
+      const original = error.config as
+        | (InternalAxiosRequestConfig & { _retry?: boolean })
+        | undefined;
+      const reqUrl = original?.url ?? '';
+      const isAuthEndpoint =
+        reqUrl.includes('/auth/login') || reqUrl.includes('/auth/refresh');
 
-      // 401 — try to refresh once
-      if (error.response?.status === 401 && !original._retry) {
+      // 401 — refresh once via the shared single-flight refresh mutex
+      if (
+        error.response?.status === 401 &&
+        original &&
+        !original._retry &&
+        !isAuthEndpoint
+      ) {
         original._retry = true;
-
-        if (isRefreshing) {
-          // Queue the request until refresh completes
-          return new Promise((resolve) => {
-            refreshQueue.push((newToken) => {
-              original.headers.Authorization = `Bearer ${newToken}`;
-              resolve(client(original));
-            });
-          });
-        }
-
-        isRefreshing = true;
         try {
-          const { data } = await axios.post<{
-            data: { accessToken: string; refreshToken: string };
-          }>(`${BASE_URL}/auth/refresh`, {}, { withCredentials: true });
-
-          const newToken = data.data.accessToken;
-          useAuthStore.getState().setAccessToken(newToken);
-          refreshQueue.forEach((cb) => cb(newToken));
-          refreshQueue = [];
-
+          const newToken = await refreshAccessToken();
           original.headers.Authorization = `Bearer ${newToken}`;
           return client(original);
         } catch {
-          // Refresh failed — clear auth and let the caller handle the 401
-          useAuthStore.getState().clearAuth();
-          refreshQueue = [];
-        } finally {
-          isRefreshing = false;
+          // refreshAccessToken already cleared auth if the session didn't change
         }
       }
 

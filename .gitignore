@@ -5,12 +5,20 @@ node_modules/
 
 # ── Environment files — NEVER commit these ────────────────────────────────────
 .env
-.env.local
-.env.development
-.env.production
-.env.staging
+.env.*
+!.env.example
 backend/.env
+backend/.env.*
+!backend/.env.example
 frontend/.env
+frontend/.env.*
+!frontend/.env.example
+
+# ── Certificates & private keys — NEVER commit these ──────────────────────────
+*.pem
+*.key
+*.p12
+*.pfx
 
 # ── Build outputs ─────────────────────────────────────────────────────────────
 dist/
@@ -19,7 +27,10 @@ out/
 .next/
 
 # ── Prisma ────────────────────────────────────────────────────────────────────
-backend/prisma/migrations/**/migration.sql
+# Track prisma/migrations/**/migration.sql in Git so deployments and CI stay reproducible.
+# Never commit database dumps or backups.
+backups/
+*.dump
 
 # ── Logs ──────────────────────────────────────────────────────────────────────
 *.log
@@ -29,9 +40,12 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# ── Test coverage ─────────────────────────────────────────────────────────────
+# ── Test coverage & E2E artifacts ─────────────────────────────────────────────
 coverage/
 .nyc_output/
+frontend/playwright-report/
+frontend/test-results/
+frontend/e2e/screenshots/
 
 # ── OS artefacts ──────────────────────────────────────────────────────────────
 .DS_Store
@@ -45,6 +59,9 @@ desktop.ini
 *.ntvs*
 *.njsproj
 *.sln
+
+# ── Uploaded media (runtime storage) ──────────────────────────────────────────
+backend/uploads/
 
 # ── Misc ──────────────────────────────────────────────────────────────────────
 *.tsbuildinfo

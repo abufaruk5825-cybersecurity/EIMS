@@ -15,6 +15,12 @@ import {
   SubmitCountItemsDto,
   StockMovementFilterDto,
 } from './dto/inventory.dto';
+import {
+  CreateStockTransferDto,
+  DispatchStockTransferDto,
+  ReceiveStockTransferDto,
+} from './dto/transfer.dto';
+import { applyStockDelta, availableToSellForUpdate } from '../../common/utils/sequence.util';
 
 @Injectable()
 export class InventoryService {
@@ -51,6 +57,9 @@ export class InventoryService {
               id: true,
               sku: true,
               attributes: true,
+              costPrice: true,
+              costCurrency: true,
+              priceCurrency: true,
               reorderPoint: true,
               product: {
                 select: {
@@ -69,13 +78,21 @@ export class InventoryService {
       }),
     ]);
 
-    // Annotate with available-to-sell and low-stock flag
+    // Annotate with available-to-sell, cost valuation, and low-stock flag
     const data = balances.map((b) => {
-      const available = new Decimal(b.onHandQty)
+      const onHand = new Decimal(b.onHandQty);
+      const available = onHand
         .minus(b.reservedQty)
-        .minus(b.repairResvQty);
+        .minus(b.repairResvQty)
+        .minus((b as { onlineResvQty?: Decimal }).onlineResvQty ?? 0);
+      const costPrice = new Decimal(String(b.variant.costPrice ?? '0'));
       const isLowStock = available.lte(b.variant.reorderPoint);
-      return { ...b, available: available.toFixed(4), isLowStock };
+      return {
+        ...b,
+        available: available.toFixed(4),
+        costValuation: onHand.times(costPrice).toFixed(4),
+        isLowStock,
+      };
     });
 
     return { data, meta: buildMeta(total, page, limit) };
@@ -96,6 +113,7 @@ export class InventoryService {
         onHandQty: '0.0000',
         reservedQty: '0.0000',
         repairResvQty: '0.0000',
+        onlineResvQty: '0.0000',
         damagedQty: '0.0000',
         available: '0.0000',
         isLowStock: false,
@@ -103,7 +121,8 @@ export class InventoryService {
     }
     const available = new Decimal(balance.onHandQty)
       .minus(balance.reservedQty)
-      .minus(balance.repairResvQty);
+      .minus(balance.repairResvQty)
+      .minus((balance as { onlineResvQty?: Decimal }).onlineResvQty ?? 0);
     return {
       ...balance,
       available: available.toFixed(4),
@@ -121,6 +140,9 @@ export class InventoryService {
           select: {
             id: true,
             sku: true,
+            costPrice: true,
+            costCurrency: true,
+            priceCurrency: true,
             reorderPoint: true,
             product: {
               select: {
@@ -139,19 +161,25 @@ export class InventoryService {
     const lowStock = balances.filter((b) => {
       const available = new Decimal(b.onHandQty)
         .minus(b.reservedQty)
-        .minus(b.repairResvQty);
+        .minus(b.repairResvQty)
+        .minus((b as { onlineResvQty?: Decimal }).onlineResvQty ?? 0);
       return available.lte(b.variant.reorderPoint);
     });
 
     // Manual pagination on the filtered set
     const total = lowStock.length;
     const paged = lowStock.slice((page - 1) * limit, page * limit).map((b) => {
-      const available = new Decimal(b.onHandQty)
+      const onHand = new Decimal(b.onHandQty);
+      const available = onHand
         .minus(b.reservedQty)
-        .minus(b.repairResvQty);
+        .minus(b.repairResvQty)
+        .minus((b as { onlineResvQty?: Decimal }).onlineResvQty ?? 0);
+      const costPrice = new Decimal(String(b.variant.costPrice ?? '0'));
       return {
         ...b,
         available: available.toFixed(4),
+        costValuation: onHand.times(costPrice).toFixed(4),
+        isLowStock: true,
         isOutOfStock: available.lte(0),
       };
     });
@@ -165,15 +193,19 @@ export class InventoryService {
     const page = filter.page ?? 1;
     const limit = filter.limit ?? 50;
 
+    const toDate = filter.to
+      ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(filter.to) ? `${filter.to}T23:59:59.999Z` : filter.to)
+      : undefined;
+
     const where = {
       ...(filter.variantId ? { variantId: filter.variantId } : {}),
       ...(filter.warehouseId ? { warehouseId: filter.warehouseId } : {}),
       ...(filter.movementType ? { movementType: filter.movementType as never } : {}),
-      ...(filter.from || filter.to
+      ...(filter.from || toDate
         ? {
             createdAt: {
               ...(filter.from ? { gte: new Date(filter.from) } : {}),
-              ...(filter.to ? { lte: new Date(filter.to) } : {}),
+              ...(toDate ? { lte: toDate } : {}),
             },
           }
         : {}),
@@ -214,25 +246,25 @@ export class InventoryService {
 
     const qty = new Decimal(dto.quantity);
 
-    // If reducing, ensure we won't go negative
-    if (qty.isNegative()) {
-      const balance = await this.prisma.stockBalance.findUnique({
-        where: {
-          variantId_warehouseId: {
-            variantId: dto.variantId,
-            warehouseId: dto.warehouseId,
-          },
-        },
-      });
-      const currentOnHand = balance ? new Decimal(balance.onHandQty) : new Decimal(0);
-      if (currentOnHand.plus(qty).isNegative()) {
-        throw new BadRequestException(
-          `Adjustment would result in negative stock. Current on-hand: ${currentOnHand.toFixed(4)}`,
-        );
-      }
-    }
-
     const movement = await this.prisma.$transaction(async (tx) => {
+      // If reducing, validate inside the transaction to prevent concurrent negative stock
+      if (qty.isNegative()) {
+        const balance = await tx.stockBalance.findUnique({
+          where: {
+            variantId_warehouseId: {
+              variantId: dto.variantId,
+              warehouseId: dto.warehouseId,
+            },
+          },
+        });
+        const currentOnHand = balance ? new Decimal(balance.onHandQty) : new Decimal(0);
+        if (currentOnHand.plus(qty).isNegative()) {
+          throw new BadRequestException(
+            `Adjustment would result in negative stock. Current on-hand: ${currentOnHand.toFixed(4)}`,
+          );
+        }
+      }
+
       // Write movement record (append-only)
       const mv = await tx.stockMovement.create({
         data: {
@@ -297,9 +329,12 @@ export class InventoryService {
     });
     if (!warehouse) throw new NotFoundException('Warehouse not found');
 
-    // Check no active count for this warehouse
+    // Check no active or pending-approval count for this warehouse
     const active = await this.prisma.stockCount.findFirst({
-      where: { warehouseId: dto.warehouseId, status: 'IN_PROGRESS' },
+      where: {
+        warehouseId: dto.warehouseId,
+        status: { in: ['IN_PROGRESS', 'PENDING_APPROVAL'] },
+      },
     });
     if (active) {
       throw new ConflictException(
@@ -368,7 +403,27 @@ export class InventoryService {
       },
     });
     if (!count) throw new NotFoundException('Stock count not found');
-    return count;
+
+    const variantIds = [...new Set(count.items.map((i) => i.variantId))];
+    const variants = variantIds.length
+      ? await this.prisma.productVariant.findMany({
+          where: { id: { in: variantIds } },
+          select: {
+            id: true,
+            sku: true,
+            product: { select: { name: true } },
+          },
+        })
+      : [];
+    const variantMap = new Map(variants.map((v) => [v.id, v]));
+
+    return {
+      ...count,
+      items: count.items.map((item) => ({
+        ...item,
+        variant: variantMap.get(item.variantId) ?? null,
+      })),
+    };
   }
 
   async listStockCounts(warehouseId?: string, page = 1, limit = 20) {
@@ -391,7 +446,7 @@ export class InventoryService {
     return { data: counts, meta: buildMeta(total, page, limit) };
   }
 
-  async updateCountItems(id: string, dto: SubmitCountItemsDto, actor: UserPayload) {
+  async updateCountItems(id: string, dto: SubmitCountItemsDto, _actor: UserPayload) {
     const count = await this.prisma.stockCount.findUnique({ where: { id } });
     if (!count) throw new NotFoundException('Stock count not found');
     if (count.status !== 'IN_PROGRESS') {
@@ -472,14 +527,18 @@ export class InventoryService {
     );
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.stockCount.update({
-        where: { id },
+      // Atomically claim the count so concurrent approvals cannot double-post movements
+      const claimed = await tx.stockCount.updateMany({
+        where: { id, status: 'PENDING_APPROVAL' },
         data: {
           status: 'APPROVED',
           approvedById: actor.sub,
           completedAt: new Date(),
         },
       });
+      if (claimed.count === 0) {
+        throw new ConflictException('Count has already been processed');
+      }
 
       for (const item of nonZeroItems) {
         // Write movement
@@ -557,4 +616,366 @@ export class InventoryService {
 
     return { id, status: 'REJECTED' };
   }
+
+  // ── Stock Transfers (DRAFT -> CONFIRMED -> DISPATCHED -> RECEIVED | CANCELLED) ──
+
+  async listTransfers(
+    warehouseId?: string,
+    status?: string,
+    page = 1,
+    limit = 20,
+  ) {
+    const where = {
+      ...(status ? { status: status as never } : {}),
+      ...(warehouseId
+        ? { OR: [{ fromWarehouseId: warehouseId }, { toWarehouseId: warehouseId }] }
+        : {}),
+    };
+    const [total, transfers] = await this.prisma.$transaction([
+      this.prisma.stockTransfer.count({ where }),
+      this.prisma.stockTransfer.findMany({
+        where,
+        orderBy: { requestedAt: 'desc' },
+        skip: (page - 1) * limit,
+        take: limit,
+        include: {
+          fromWarehouse: { select: { id: true, name: true, branch: { select: { name: true } } } },
+          toWarehouse: { select: { id: true, name: true, branch: { select: { name: true } } } },
+          items: true,
+          _count: { select: { items: true } },
+        },
+      }),
+    ]);
+    return { data: transfers, meta: buildMeta(total, page, limit) };
+  }
+
+  async getTransfer(id: string) {
+    const transfer = await this.prisma.stockTransfer.findUnique({
+      where: { id },
+      include: {
+        fromWarehouse: { select: { id: true, name: true, branch: { select: { name: true } } } },
+        toWarehouse: { select: { id: true, name: true, branch: { select: { name: true } } } },
+        items: true,
+      },
+    });
+    if (!transfer) throw new NotFoundException('Stock transfer not found');
+    const variantIds = [...new Set(transfer.items.map((i) => i.variantId))];
+    const variants =
+      variantIds.length > 0
+        ? await this.prisma.productVariant.findMany({
+            where: { id: { in: variantIds } },
+            select: { id: true, sku: true, product: { select: { name: true } } },
+          })
+        : [];
+    const variantMap = new Map(variants.map((v) => [v.id, v]));
+    return {
+      ...transfer,
+      items: transfer.items.map((i) => ({ ...i, variant: variantMap.get(i.variantId) ?? null })),
+    };
+  }
+
+  async createTransfer(dto: CreateStockTransferDto, actor: UserPayload) {
+    if (dto.fromWarehouseId === dto.toWarehouseId) {
+      throw new BadRequestException('Source and destination warehouses must be different');
+    }
+    const [fromWh, toWh] = await Promise.all([
+      this.prisma.warehouse.findUnique({ where: { id: dto.fromWarehouseId } }),
+      this.prisma.warehouse.findUnique({ where: { id: dto.toWarehouseId } }),
+    ]);
+    if (!fromWh || !fromWh.isActive) throw new NotFoundException('Source warehouse not found or inactive');
+    if (!toWh || !toWh.isActive) throw new NotFoundException('Destination warehouse not found or inactive');
+
+    const variantIds = dto.items.map((i) => i.variantId);
+    if (new Set(variantIds).size !== variantIds.length) {
+      throw new BadRequestException('Duplicate variant entries in transfer are not allowed');
+    }
+    const variants = await this.prisma.productVariant.findMany({
+      where: { id: { in: variantIds }, isActive: true },
+      select: { id: true },
+    });
+    if (variants.length !== variantIds.length) {
+      throw new NotFoundException('One or more variants were not found or are inactive');
+    }
+
+    for (const item of dto.items) {
+      if (new Decimal(item.requestedQty).lte(0)) {
+        throw new BadRequestException('Requested transfer quantity must be greater than zero');
+      }
+    }
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      const tr = await tx.stockTransfer.create({
+        data: {
+          fromWarehouseId: dto.fromWarehouseId,
+          toWarehouseId: dto.toWarehouseId,
+          status: 'DRAFT',
+          requestedById: actor.sub,
+          notes: dto.notes ?? null,
+        },
+      });
+      await tx.stockTransferItem.createMany({
+        data: dto.items.map((i) => ({
+          transferId: tr.id,
+          variantId: i.variantId,
+          requestedQty: new Decimal(i.requestedQty).toFixed(4),
+        })),
+      });
+      return tr;
+    });
+
+    await this.audit.log({
+      actor: { id: actor.sub, email: actor.email },
+      action: 'STOCK_TRANSFER_CREATED',
+      entityType: 'stockTransfer',
+      entityId: created.id,
+      afterData: {
+        fromWarehouseId: dto.fromWarehouseId,
+        toWarehouseId: dto.toWarehouseId,
+        itemCount: dto.items.length,
+      },
+    });
+
+    return this.getTransfer(created.id);
+  }
+
+  async confirmTransfer(id: string, actor: UserPayload) {
+    const res = await this.prisma.stockTransfer.updateMany({
+      where: { id, status: 'DRAFT' },
+      data: { status: 'CONFIRMED' },
+    });
+    if (res.count === 0) {
+      const existing = await this.prisma.stockTransfer.findUnique({ where: { id } });
+      if (!existing) throw new NotFoundException('Stock transfer not found');
+      throw new BadRequestException(`Cannot confirm transfer in status: ${existing.status}`);
+    }
+    await this.audit.log({
+      actor: { id: actor.sub, email: actor.email },
+      action: 'STOCK_TRANSFER_CONFIRMED',
+      entityType: 'stockTransfer',
+      entityId: id,
+    });
+    return { id, status: 'CONFIRMED' };
+  }
+
+  async dispatchTransfer(id: string, dto: DispatchStockTransferDto, actor: UserPayload) {
+    const transfer = await this.prisma.stockTransfer.findUnique({
+      where: { id },
+      include: { items: true },
+    });
+    if (!transfer) throw new NotFoundException('Stock transfer not found');
+    if (transfer.status !== 'CONFIRMED') {
+      throw new BadRequestException(`Only confirmed transfers can be dispatched. Current: ${transfer.status}`);
+    }
+
+    const overrideMap = new Map(
+      (dto.items ?? []).map((i) => [i.variantId, new Decimal(i.dispatchedQty)]),
+    );
+
+    await this.prisma.$transaction(
+      async (tx) => {
+        // Atomic state transition guard prevents concurrent double-dispatch
+        const transitioned = await tx.stockTransfer.updateMany({
+          where: { id, status: 'CONFIRMED' },
+          data: {
+            status: 'DISPATCHED',
+            dispatchedById: actor.sub,
+            dispatchedAt: new Date(),
+            ...(dto.notes ? { notes: dto.notes } : {}),
+          },
+        });
+        if (transitioned.count === 0) {
+          throw new ConflictException('Transfer was already dispatched or modified');
+        }
+
+        const sortedItems = [...transfer.items].sort((a, b) =>
+          a.variantId.localeCompare(b.variantId),
+        );
+        for (const item of sortedItems) {
+          const qty = overrideMap.get(item.variantId) ?? new Decimal(String(item.requestedQty));
+          if (qty.lte(0)) {
+            throw new BadRequestException(`Dispatched quantity must be positive for variant ${item.variantId}`);
+          }
+          if (qty.gt(new Decimal(String(item.requestedQty)))) {
+            throw new BadRequestException(
+              `Dispatched quantity ${qty.toFixed(4)} exceeds requested ${String(item.requestedQty)} for variant ${item.variantId}`,
+            );
+          }
+
+          const available = await availableToSellForUpdate(
+            tx as never,
+            item.variantId,
+            transfer.fromWarehouseId,
+          );
+          if (available.lt(qty)) {
+            throw new BadRequestException(
+              `Insufficient stock in source warehouse for variant ${item.variantId}: available ${available.toFixed(4)}, requested ${qty.toFixed(4)}`,
+            );
+          }
+
+          await tx.stockMovement.create({
+            data: {
+              variantId: item.variantId,
+              warehouseId: transfer.fromWarehouseId,
+              movementType: 'TRANSFER_OUT',
+              quantity: qty.negated().toFixed(4),
+              fromState: 'ON_HAND',
+              toState: 'IN_TRANSIT',
+              sourceType: 'TRANSFER',
+              sourceId: id,
+              actorId: actor.sub,
+              actorEmail: actor.email,
+              notes: dto.notes ?? `Dispatched to warehouse ${transfer.toWarehouseId}`,
+            },
+          });
+
+          await applyStockDelta(tx as never, item.variantId, transfer.fromWarehouseId, {
+            onHandQty: qty.negated().toNumber(),
+          });
+          await applyStockDelta(tx as never, item.variantId, transfer.toWarehouseId, {
+            inTransitQty: qty.toNumber(),
+          });
+
+          await tx.stockTransferItem.update({
+            where: { id: item.id },
+            data: { dispatchedQty: qty.toFixed(4) },
+          });
+        }
+      },
+      { timeout: 30_000 },
+    );
+
+    await this.audit.log({
+      actor: { id: actor.sub, email: actor.email },
+      action: 'STOCK_TRANSFER_DISPATCHED',
+      entityType: 'stockTransfer',
+      entityId: id,
+    });
+    return this.getTransfer(id);
+  }
+
+  async receiveTransfer(id: string, dto: ReceiveStockTransferDto, actor: UserPayload) {
+    const transfer = await this.prisma.stockTransfer.findUnique({
+      where: { id },
+      include: { items: true },
+    });
+    if (!transfer) throw new NotFoundException('Stock transfer not found');
+    if (transfer.status !== 'DISPATCHED') {
+      throw new BadRequestException(`Only dispatched transfers can be received. Current: ${transfer.status}`);
+    }
+
+    const receivedMap = new Map(dto.items.map((i) => [i.variantId, i]));
+
+    await this.prisma.$transaction(
+      async (tx) => {
+        const transitioned = await tx.stockTransfer.updateMany({
+          where: { id, status: 'DISPATCHED' },
+          data: {
+            status: 'RECEIVED',
+            receivedById: actor.sub,
+            receivedAt: new Date(),
+            ...(dto.notes ? { notes: dto.notes } : {}),
+          },
+        });
+        if (transitioned.count === 0) {
+          throw new ConflictException('Transfer was already received or modified');
+        }
+
+        for (const item of transfer.items) {
+          const entry = receivedMap.get(item.variantId);
+          if (!entry) {
+            throw new BadRequestException(`Missing receipt entry for variant ${item.variantId}`);
+          }
+          const dispatched = new Decimal(String(item.dispatchedQty ?? item.requestedQty));
+          const received = new Decimal(entry.receivedQty);
+          if (received.lt(0) || received.gt(dispatched)) {
+            throw new BadRequestException(
+              `Received quantity ${received.toFixed(4)} must be between 0 and dispatched ${dispatched.toFixed(4)} for variant ${item.variantId}`,
+            );
+          }
+          const shortage = dispatched.minus(received);
+
+          if (received.gt(0)) {
+            await tx.stockMovement.create({
+              data: {
+                variantId: item.variantId,
+                warehouseId: transfer.toWarehouseId,
+                movementType: 'TRANSFER_IN',
+                quantity: received.toFixed(4),
+                fromState: 'IN_TRANSIT',
+                toState: 'ON_HAND',
+                sourceType: 'TRANSFER',
+                sourceId: id,
+                actorId: actor.sub,
+                actorEmail: actor.email,
+                notes: entry.discrepancyNotes ?? `Received from warehouse ${transfer.fromWarehouseId}`,
+              },
+            });
+          }
+
+          if (shortage.gt(0)) {
+            // Preserve exact stock conservation: route unreceived variance from IN_TRANSIT to QUARANTINE
+            await tx.stockMovement.create({
+              data: {
+                variantId: item.variantId,
+                warehouseId: transfer.toWarehouseId,
+                movementType: 'DAMAGE_RECLASSIFY',
+                quantity: shortage.toFixed(4),
+                fromState: 'IN_TRANSIT',
+                toState: 'QUARANTINE',
+                sourceType: 'TRANSFER',
+                sourceId: id,
+                actorId: actor.sub,
+                actorEmail: actor.email,
+                reasonCode: 'TRANSFER_SHORTAGE',
+                notes: entry.discrepancyNotes ?? `Shortage of ${shortage.toFixed(4)} recorded on transfer receipt`,
+              },
+            });
+          }
+
+          await applyStockDelta(tx as never, item.variantId, transfer.toWarehouseId, {
+            inTransitQty: dispatched.negated().toNumber(),
+            ...(received.gt(0) ? { onHandQty: received.toNumber() } : {}),
+            ...(shortage.gt(0) ? { quarantineQty: shortage.toNumber() } : {}),
+          });
+
+          await tx.stockTransferItem.update({
+            where: { id: item.id },
+            data: {
+              receivedQty: received.toFixed(4),
+              discrepancyNotes: entry.discrepancyNotes ?? null,
+            },
+          });
+        }
+      },
+      { timeout: 30_000 },
+    );
+
+    await this.audit.log({
+      actor: { id: actor.sub, email: actor.email },
+      action: 'STOCK_TRANSFER_RECEIVED',
+      entityType: 'stockTransfer',
+      entityId: id,
+    });
+    return this.getTransfer(id);
+  }
+
+  async cancelTransfer(id: string, actor: UserPayload) {
+    const res = await this.prisma.stockTransfer.updateMany({
+      where: { id, status: { in: ['DRAFT', 'CONFIRMED'] } },
+      data: { status: 'CANCELLED' },
+    });
+    if (res.count === 0) {
+      const existing = await this.prisma.stockTransfer.findUnique({ where: { id } });
+      if (!existing) throw new NotFoundException('Stock transfer not found');
+      throw new BadRequestException(`Cannot cancel transfer in status: ${existing.status}`);
+    }
+    await this.audit.log({
+      actor: { id: actor.sub, email: actor.email },
+      action: 'STOCK_TRANSFER_CANCELLED',
+      entityType: 'stockTransfer',
+      entityId: id,
+    });
+    return { id, status: 'CANCELLED' };
+  }
 }
+

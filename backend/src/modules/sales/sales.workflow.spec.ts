@@ -129,7 +129,7 @@ describe('SalesService — Retail Workflow', () => {
       prisma.stockMovement.findFirst.mockResolvedValue({ warehouseId: 'wh-1' });
       prisma.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) =>
         await fn({
-          sale: { update: jest.fn() },
+          sale: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
           stockMovement: { create: jest.fn().mockResolvedValue({ id: 'mv-rev' }) },
           $queryRaw: jest.fn(),
           $executeRaw: jest.fn(),

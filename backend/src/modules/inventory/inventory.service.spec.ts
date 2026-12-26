@@ -82,11 +82,20 @@ describe('InventoryService', () => {
     it('blocks negative adjustment that would result in negative stock', async () => {
       prisma.productVariant.findUnique.mockResolvedValue({ id: 'v-1' });
       prisma.warehouse.findUnique.mockResolvedValue({ id: 'wh-1' });
-      prisma.stockBalance.findUnique.mockResolvedValue({
-        onHandQty: '3.0000',
-        reservedQty: '0.0000',
-        repairResvQty: '0.0000',
-      });
+      prisma.$transaction.mockImplementation(
+        async (fn: (tx: unknown) => unknown) =>
+          await fn({
+            stockBalance: {
+              findUnique: jest.fn().mockResolvedValue({
+                onHandQty: '3.0000',
+                reservedQty: '0.0000',
+                repairResvQty: '0.0000',
+              }),
+              upsert: jest.fn(),
+            },
+            stockMovement: { create: jest.fn() },
+          }),
+      );
       await expect(
         service.createAdjustment(
           { variantId: 'v-1', warehouseId: 'wh-1', quantity: '-5', reasonCode: 'TEST' },
@@ -130,7 +139,14 @@ describe('InventoryService', () => {
         async (fn: (tx: unknown) => unknown) =>
           await fn({
             stockMovement: { create: jest.fn().mockResolvedValue({ id: 'mv-zero' }) },
-            stockBalance: { upsert: jest.fn().mockResolvedValue({}) },
+            stockBalance: {
+              findUnique: jest.fn().mockResolvedValue({
+                onHandQty: '5.0000',
+                reservedQty: '0.0000',
+                repairResvQty: '0.0000',
+              }),
+              upsert: jest.fn().mockResolvedValue({}),
+            },
           }),
       );
 
@@ -211,7 +227,7 @@ describe('InventoryService', () => {
       prisma.$transaction.mockImplementation(
         async (fn: (tx: unknown) => unknown) =>
           await fn({
-            stockCount: { update: jest.fn() },
+            stockCount: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
             stockMovement: { create: jest.fn().mockResolvedValue({ id: 'mv-adj' }) },
             stockBalance: { upsert: jest.fn() },
             stockCountItem: { update: jest.fn() },

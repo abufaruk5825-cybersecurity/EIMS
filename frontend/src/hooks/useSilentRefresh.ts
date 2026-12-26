@@ -1,47 +1,36 @@
-import { useEffect, useRef } from 'react';
-import axios from 'axios';
+import { useEffect } from 'react';
 import { useAuthStore } from '../store/auth.store';
+import { refreshAccessToken } from '../services/authRefresh';
 
 /**
- * On app boot ONLY, if a session was persisted from a previous visit,
- * silently refresh the access token.
+ * Restores an authenticated session on app load using the HttpOnly refresh cookie.
  *
- * This runs ONCE on mount — not on every auth state change.
- * This prevents clearing the auth state right after a fresh login.
+ * Uses a shared single-flight refresh promise so React 18 StrictMode double-mounts
+ * and concurrent API calls share a single refresh-token rotation instead of
+ * replaying a just-revoked token and forcing a logout.
  */
 export function useSilentRefresh() {
-  const setAccessToken = useAuthStore((s) => s.setAccessToken);
-  const clearAuth = useAuthStore((s) => s.clearAuth);
-
-  // Read the value at mount time only — do NOT react to changes
-  const wasAuthenticatedAtMount = useRef(
-    useAuthStore.getState().isAuthenticated,
-  );
-
   useEffect(() => {
-    // Only try to refresh if the user was already logged in
-    // from a previous session (persisted in localStorage)
-    if (!wasAuthenticatedAtMount.current) return;
+    const state = useAuthStore.getState();
 
-    let cancelled = false;
-    (async () => {
-      try {
-        const { data } = await axios.post<{
-          data: { accessToken: string };
-        }>('/api/v1/auth/refresh', {}, { withCredentials: true });
-        if (!cancelled && data?.data?.accessToken) {
-          setAccessToken(data.data.accessToken);
-        }
-      } catch {
-        // Refresh failed — the persisted session is expired
-        // Clear auth so the user is sent to login
-        if (!cancelled) clearAuth();
-      }
-    })();
+    // Already have an active access token in memory (e.g. just logged in)
+    if (state.accessToken) {
+      if (state.isInitializing) state.setInitializing(false);
+      return;
+    }
 
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []); // Empty array — runs ONCE on mount only
+    // No persisted session — skip refresh to avoid unnecessary 401 noise on public pages
+    if (!state.isAuthenticated) {
+      if (state.isInitializing) state.setInitializing(false);
+      return;
+    }
+
+    if (!state.isInitializing) {
+      state.setInitializing(true);
+    }
+
+    void refreshAccessToken().catch(() => {
+      // refreshAccessToken clears auth state on failure when the session version matches
+    });
+  }, []);
 }

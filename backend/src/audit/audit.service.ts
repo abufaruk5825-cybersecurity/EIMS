@@ -1,6 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { UserPayload } from '../common/types/user-payload.type';
 
 export interface AuditActor {
   id: string;

@@ -33,6 +33,27 @@ export class TransformInterceptor<T>
           return data as unknown as ApiResponse<T>;
         }
 
+        // Lift paginated { data, meta } payloads so they are not double-wrapped
+        if (
+          data !== null &&
+          typeof data === 'object' &&
+          !Array.isArray(data) &&
+          'data' in (data as object) &&
+          'meta' in (data as object) &&
+          Object.keys(data as object).length === 2
+        ) {
+          const paged = data as unknown as {
+            data: T;
+            meta: Record<string, unknown>;
+          };
+          return {
+            success: true,
+            message: 'Request completed successfully',
+            data: paged.data,
+            meta: paged.meta,
+          };
+        }
+
         return {
           success: true,
           message: 'Request completed successfully',

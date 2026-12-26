@@ -1,7 +1,6 @@
 import {
   Injectable,
   NotFoundException,
-  ConflictException,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../audit/audit.service';
@@ -132,7 +131,10 @@ export class SettingsService {
       await this.prisma.setting.createMany({ data: toCreate });
     }
 
-    return { created: toCreate.length, skipped: existingKeys.size };
+    return {
+      created: toCreate.length,
+      skipped: Object.keys(DEFAULT_SETTINGS).length - toCreate.length,
+    };
   }
 
   // ── Tax rates ─────────────────────────────────────────────────────────────
@@ -201,3 +203,4 @@ export class SettingsService {
     return updated;
   }
 }
+

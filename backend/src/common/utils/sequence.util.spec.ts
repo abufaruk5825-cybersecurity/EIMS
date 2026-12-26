@@ -56,4 +56,14 @@ describe('applyStockDelta', () => {
     // 1 INSERT + 1 for damagedQty = 2
     expect(fakeTx.$executeRaw).toHaveBeenCalledTimes(2);
   });
+
+  it('includes a generated id in the INSERT INTO stock_balances statement', async () => {
+    const fakeTx = { $executeRaw: jest.fn().mockResolvedValue(1) };
+    await applyStockDelta(fakeTx as never, 'v-1', 'wh-1', { quarantineQty: 1 });
+    const [strings, idArg] = fakeTx.$executeRaw.mock.calls[0];
+    expect(strings.join('')).toContain('"id"');
+    expect(typeof idArg).toBe('string');
+    expect(idArg.length).toBeGreaterThan(10);
+    expect(fakeTx.$executeRaw).toHaveBeenCalledTimes(2);
+  });
 });

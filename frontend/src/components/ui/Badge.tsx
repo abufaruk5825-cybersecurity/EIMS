@@ -40,6 +40,14 @@ export function statusBadge(status: string): React.ReactElement {
     QUALITY_CHECK: { label: 'QC', color: 'cyan' },
     READY_FOR_COLLECTION: { label: 'Ready', color: 'green' },
     COLLECTED: { label: 'Collected', color: 'gray' },
+    IN_PROGRESS: { label: 'In Progress', color: 'blue' },
+    PENDING_APPROVAL: { label: 'Pending Approval', color: 'amber' },
+    APPROVED: { label: 'Approved', color: 'green' },
+    REJECTED: { label: 'Rejected', color: 'red' },
+    SUBMITTED: { label: 'Submitted', color: 'cyan' },
+    PARTIALLY_RECEIVED: { label: 'Partial Receipt', color: 'amber' },
+    RECEIVED: { label: 'Received', color: 'green' },
+    CLOSED: { label: 'Closed', color: 'gray' },
   };
   const cfg = map[status] ?? { label: status, color: 'gray' as BadgeColor };
   return <Badge label={cfg.label} color={cfg.color} />;

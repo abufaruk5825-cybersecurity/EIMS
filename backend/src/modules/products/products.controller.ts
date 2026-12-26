@@ -7,13 +7,22 @@ import {
   Body,
   Param,
   Query,
+  UseInterceptors,
+  UploadedFile,
+  ForbiddenException,
 } from '@nestjs/common';
-import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiTags, ApiBearerAuth, ApiOperation, ApiConsumes } from '@nestjs/swagger';
 import { ProductsService } from './products.service';
+import {
+  PRODUCT_IMAGE_MAX_BYTES,
+  UploadedImageFile,
+  validateAndSaveProductImage,
+} from './product-image.util';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { UserPayload } from '../../common/types/user-payload.type';
-import { PaginationDto } from '../../common/dto/pagination.dto';
+import { ProductListQueryDto, VariantListQueryDto } from '../../common/dto/list-query.dto';
 import {
   CreateProductDto,
   UpdateProductDto,
@@ -113,6 +122,13 @@ export class ProductsController {
 
   // ── Variants and barcodes ─────────────────────────────────────────────────
 
+  @Get('variants')
+  @RequirePermission('products:read')
+  @ApiOperation({ summary: 'List all active product variants (paginated, searchable, optional stock by warehouse)' })
+  findAllVariants(@Query() query: VariantListQueryDto) {
+    return this.productsService.findAllVariants(query, query.search, query.categoryId, query.warehouseId);
+  }
+
   @Patch('variants/:variantId')
   @RequirePermission('products:edit')
   @ApiOperation({ summary: 'Update a product variant' })
@@ -121,6 +137,12 @@ export class ProductsController {
     @Body() dto: UpdateVariantDto,
     @CurrentUser() actor: UserPayload,
   ) {
+    if (dto.isPublishedOnline !== undefined) {
+      const perms = actor.permissions ?? [];
+      if (!perms.includes('*') && !perms.includes('products:publish')) {
+        throw new ForbiddenException('Missing permission: products:publish');
+      }
+    }
     return this.productsService.updateVariant(variantId, dto, actor);
   }
 
@@ -167,22 +189,48 @@ export class ProductsController {
     return this.productsService.removeBarcode(variantId, decodeURIComponent(barcode), actor);
   }
 
+  // ── Product image upload ──────────────────────────────────────────────────
+
+  @Post('upload-image')
+  @ApiBearerAuth()
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Upload a product image (PNG, JPG, JPEG, WEBP — max 5 MB)' })
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: {
+        fileSize: PRODUCT_IMAGE_MAX_BYTES,
+        files: 1,
+      },
+    }),
+  )
+  uploadImage(
+    @UploadedFile() file: UploadedImageFile,
+    @CurrentUser() actor: UserPayload,
+  ) {
+    const perms = actor.permissions ?? [];
+    if (
+      !perms.includes('*') &&
+      !perms.includes('products:create') &&
+      !perms.includes('products:edit')
+    ) {
+      throw new ForbiddenException(
+        'Missing permission: products:create or products:edit',
+      );
+    }
+    return validateAndSaveProductImage(file);
+  }
+
   // ── Products (must come after specific sub-paths) ─────────────────────────
 
   @Get()
   @RequirePermission('products:read')
   @ApiOperation({ summary: 'List products (paginated, searchable)' })
-  findAllProducts(
-    @Query() pagination: PaginationDto,
-    @Query('search') search?: string,
-    @Query('categoryId') categoryId?: string,
-    @Query('includeInactive') includeInactive?: string,
-  ) {
+  findAllProducts(@Query() query: ProductListQueryDto) {
     return this.productsService.findAllProducts(
-      pagination,
-      search,
-      categoryId,
-      includeInactive === 'true',
+      query,
+      query.search,
+      query.categoryId,
+      query.includeInactive === 'true',
     );
   }
 
@@ -193,6 +241,12 @@ export class ProductsController {
     @Body() dto: CreateProductDto,
     @CurrentUser() actor: UserPayload,
   ) {
+    if (dto.isPublished !== undefined) {
+      const perms = actor.permissions ?? [];
+      if (!perms.includes('*') && !perms.includes('products:publish')) {
+        throw new ForbiddenException('Missing permission: products:publish');
+      }
+    }
     return this.productsService.createProduct(dto, actor);
   }
 
@@ -211,6 +265,12 @@ export class ProductsController {
     @Body() dto: UpdateProductDto,
     @CurrentUser() actor: UserPayload,
   ) {
+    if (dto.isPublished !== undefined) {
+      const perms = actor.permissions ?? [];
+      if (!perms.includes('*') && !perms.includes('products:publish')) {
+        throw new ForbiddenException('Missing permission: products:publish');
+      }
+    }
     return this.productsService.updateProduct(id, dto, actor);
   }
 
@@ -232,6 +292,12 @@ export class ProductsController {
     @Body() dto: CreateVariantDto,
     @CurrentUser() actor: UserPayload,
   ) {
+    if (dto.isPublishedOnline !== undefined) {
+      const perms = actor.permissions ?? [];
+      if (!perms.includes('*') && !perms.includes('products:publish')) {
+        throw new ForbiddenException('Missing permission: products:publish');
+      }
+    }
     return this.productsService.createVariant(productId, dto, actor);
   }
 }

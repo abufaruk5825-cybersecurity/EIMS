@@ -3,6 +3,7 @@ import {
   NotFoundException,
   BadRequestException,
   ConflictException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { Decimal } from '@prisma/client/runtime/library';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -15,6 +16,7 @@ import {
   availableToSellForUpdate,
   applyStockDelta,
 } from '../../common/utils/sequence.util';
+import { assertSameCurrency } from '../../common/utils/currency.util';
 
 @Injectable()
 export class SalesService {
@@ -44,6 +46,102 @@ export class SalesService {
 
     const variantMap = new Map(variants.map((v) => [v.id, v]));
 
+    // Enforce role-based price and discount override permissions
+    const actorPerms = actor.permissions ?? [];
+    const canPriceOverride =
+      actorPerms.includes('*') || actorPerms.includes('sales:price-override');
+    const canDiscountOverride =
+      actorPerms.includes('*') || actorPerms.includes('sales:discount-override');
+
+    let discountThreshold = new Decimal(10);
+    if (!canDiscountOverride && this.prisma.setting?.findUnique) {
+      const setting = await this.prisma.setting.findUnique({
+        where: { key: 'discountThreshold' },
+      });
+      if (setting?.value && !Number.isNaN(Number(setting.value))) {
+        discountThreshold = new Decimal(setting.value);
+      }
+    }
+
+    // Validate explicit payment currencies match the sale currency (when provided)
+    const saleCurrency = dto.currency ?? null;
+    if (saleCurrency) {
+      for (const p of dto.payments) {
+        if (p.currency !== undefined) {
+          assertSameCurrency(saleCurrency, p.currency, 'retail payment');
+        }
+      }
+    }
+
+    // Prevent mixing distinct currencies (or classified + unclassified) in the same sale cart
+    const cartCurrenciesWithoutOverride = new Set<string>();
+    for (const item of dto.items) {
+      const variant = variantMap.get(item.variantId)!;
+      const variantPriceCurrency = (variant as { priceCurrency?: string | null }).priceCurrency ?? null;
+      if (item.unitPrice === undefined) {
+        cartCurrenciesWithoutOverride.add(variantPriceCurrency ?? 'UNSPECIFIED');
+      }
+    }
+    if (!saleCurrency && cartCurrenciesWithoutOverride.size > 1) {
+      throw new BadRequestException(
+        `Cannot combine items with different or unclassified price currencies (${[...cartCurrenciesWithoutOverride].join(', ')}) in one sale without specifying a sale currency and explicit unit prices.`,
+      );
+    }
+
+    for (const item of dto.items) {
+      const variant = variantMap.get(item.variantId)!;
+      const variantPriceCurrency = (variant as { priceCurrency?: string | null }).priceCurrency ?? null;
+
+      // Never allow an unclassified legacy variant to silently enter a typed currency sale
+      if (saleCurrency && !variantPriceCurrency) {
+        if (item.unitPrice === undefined) {
+          throw new BadRequestException(
+            `Unclassified currency for ${variant.sku}: product variant price currency is not set. Classify its price currency in Products before selling in ${saleCurrency}, or provide an explicit ${saleCurrency} unitPrice (requires sales:price-override).`,
+          );
+        }
+        if (!canPriceOverride) {
+          throw new ForbiddenException(
+            `Selling unclassified variant ${variant.sku} in ${saleCurrency} with an explicit price requires sales:price-override permission`,
+          );
+        }
+      }
+
+      // Cross-currency protection: never copy a USD numeric price into an ETB sale (or vice versa)
+      if (saleCurrency && variantPriceCurrency && variantPriceCurrency !== saleCurrency) {
+        if (item.unitPrice === undefined) {
+          throw new BadRequestException(
+            `Currency mismatch for ${variant.sku}: priced in ${variantPriceCurrency}, sale is in ${saleCurrency}. Enter an explicit ${saleCurrency} unitPrice (requires sales:price-override).`,
+          );
+        }
+        if (!canPriceOverride) {
+          throw new ForbiddenException(
+            `Selling ${variant.sku} (${variantPriceCurrency}) in ${saleCurrency} requires sales:price-override permission`,
+          );
+        }
+      }
+
+      if (item.unitPrice !== undefined) {
+        const overridePrice = new Decimal(item.unitPrice);
+        const listPrice = new Decimal(String(variant.retailPrice));
+        const requiresExplicitPrice = Boolean(
+          saleCurrency && (!variantPriceCurrency || variantPriceCurrency !== saleCurrency),
+        );
+        if (!requiresExplicitPrice && !overridePrice.eq(listPrice) && !canPriceOverride) {
+          throw new ForbiddenException(
+            `Price override for ${variant.sku} requires the sales:price-override permission`,
+          );
+        }
+      }
+      if (item.discountPct !== undefined) {
+        const disc = new Decimal(item.discountPct);
+        if (disc.gt(discountThreshold) && !canDiscountOverride) {
+          throw new ForbiddenException(
+            `Discount ${disc.toFixed(2)}% on ${variant.sku} exceeds your role limit of ${discountThreshold.toFixed(2)}% (requires sales:discount-override)`,
+          );
+        }
+      }
+    }
+
     const sale = await this.prisma.$transaction(
       async (tx) => {
         // --- Generate receipt number ------------------------------------------
@@ -56,6 +154,7 @@ export class SalesService {
         // --- Per-line validation and stock lock ---------------------------------
         let subtotal = new Decimal(0);
         let discountTotal = new Decimal(0);
+        const requestedByVariant = new Map<string, Decimal>();
 
         const lineData: Array<{
           variantId: string;
@@ -63,6 +162,8 @@ export class SalesService {
           skuSnapshot: string;
           quantity: Decimal;
           unitPriceSnapshot: Decimal;
+          unitCostSnapshot: Decimal;
+          costCurrency: string | null;
           discountPct: Decimal;
           taxPct: Decimal;
           lineTotal: Decimal;
@@ -78,6 +179,10 @@ export class SalesService {
             );
           }
 
+          // Track cumulative quantity per variant in case a variant appears twice
+          const cumulativeQty = (requestedByVariant.get(item.variantId) ?? new Decimal(0)).plus(qty);
+          requestedByVariant.set(item.variantId, cumulativeQty);
+
           // Check availability with row-level lock
           const available = await availableToSellForUpdate(
             tx as never,
@@ -85,9 +190,9 @@ export class SalesService {
             dto.warehouseId,
           );
 
-          if (available.lt(qty)) {
+          if (available.lt(cumulativeQty)) {
             throw new BadRequestException(
-              `Insufficient stock for ${variant.sku}: available ${available.toFixed(4)}, requested ${qty.toFixed(4)}`,
+              `Insufficient stock for ${variant.sku}: available ${available.toFixed(4)}, requested ${cumulativeQty.toFixed(4)}`,
             );
           }
 
@@ -123,6 +228,8 @@ export class SalesService {
             skuSnapshot: variant.sku,
             quantity: qty,
             unitPriceSnapshot: unitPrice,
+            unitCostSnapshot: new Decimal(String(variant.costPrice)),
+            costCurrency: (variant as { costCurrency?: string | null }).costCurrency ?? null,
             discountPct,
             taxPct,
             lineTotal,
@@ -133,6 +240,11 @@ export class SalesService {
         const total = subtotal.minus(discountTotal).plus(taxTotal);
 
         // --- Validate payment total covers the sale total ----------------------
+        for (const p of dto.payments) {
+          if (new Decimal(p.amount).lt(0)) {
+            throw new BadRequestException('Payment amount cannot be negative');
+          }
+        }
         const paidTotal = dto.payments.reduce(
           (sum, p) => sum.plus(new Decimal(p.amount)),
           new Decimal(0),
@@ -152,6 +264,7 @@ export class SalesService {
             cashierId: actor.sub,
             status: 'COMPLETED',
             receiptNumber,
+            ...(saleCurrency ? { currency: saleCurrency } : {}),
             subtotal: subtotal.toFixed(4),
             discountTotal: discountTotal.toFixed(4),
             taxTotal: taxTotal.toFixed(4),
@@ -169,6 +282,8 @@ export class SalesService {
             skuSnapshot: l.skuSnapshot,
             quantity: l.quantity.toFixed(4),
             unitPriceSnapshot: l.unitPriceSnapshot.toFixed(4),
+            unitCostSnapshot: l.unitCostSnapshot.toFixed(4),
+            ...(l.costCurrency ? { costCurrency: l.costCurrency as never } : {}),
             discountPct: l.discountPct.toFixed(2),
             taxPct: l.taxPct.toFixed(2),
             lineTotal: l.lineTotal.toFixed(4),
@@ -181,6 +296,7 @@ export class SalesService {
             saleId: sale.id,
             method: p.method as never,
             amount: new Decimal(p.amount).toFixed(4),
+            ...(saleCurrency ? { currency: saleCurrency } : {}),
             reference: p.reference ?? null,
           })),
         });
@@ -235,14 +351,18 @@ export class SalesService {
     const page = pagination.page ?? 1;
     const limit = pagination.take ?? pagination.limit ?? 20;
 
+    const toDate = to
+      ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(to) ? `${to}T23:59:59.999Z` : to)
+      : undefined;
+
     const where = {
       ...(branchId ? { branchId } : {}),
       ...(customerId ? { customerId } : {}),
-      ...(from || to
+      ...(from || toDate
         ? {
             completedAt: {
               ...(from ? { gte: new Date(from) } : {}),
-              ...(to ? { lte: new Date(to) } : {}),
+              ...(toDate ? { lte: toDate } : {}),
             },
           }
         : {}),
@@ -317,14 +437,17 @@ export class SalesService {
 
     await this.prisma.$transaction(
       async (tx) => {
-        await tx.sale.update({
-          where: { id },
+        const claimed = await tx.sale.updateMany({
+          where: { id, status: { not: 'VOIDED' } },
           data: {
             status: 'VOIDED',
             voidedAt: new Date(),
             voidedById: actor.sub,
           },
         });
+        if (claimed.count === 0) {
+          throw new ConflictException('Sale is already voided');
+        }
 
         // Reverse stock movements
         for (const item of sale.items) {
@@ -398,10 +521,24 @@ export class SalesService {
 
     const { warehouseId } = movement;
 
+    // Build a map of previously returned quantities per variant for this sale
+    const priorReturns = await this.prisma.saleReturn.findMany({
+      where: { saleId: dto.saleId, status: { not: 'REJECTED' } },
+      include: { items: true },
+    });
+    const returnedQtyMap = new Map<string, Decimal>();
+    for (const pr of priorReturns) {
+      for (const pri of pr.items) {
+        const existing = returnedQtyMap.get(pri.variantId) ?? new Decimal(0);
+        returnedQtyMap.set(pri.variantId, existing.plus(String(pri.quantity)));
+      }
+    }
+
     let refundAmount = new Decimal(0);
 
     const result = await this.prisma.$transaction(
       async (tx) => {
+        const saleCurrency = (sale as { currency?: string | null }).currency ?? null;
         const saleReturn = await tx.saleReturn.create({
           data: {
             saleId: dto.saleId,
@@ -409,11 +546,18 @@ export class SalesService {
             reason: dto.reason,
             refundMethod: dto.refundMethod ?? null,
             refundAmount: '0', // updated below
+            ...(saleCurrency ? { currency: saleCurrency as never } : {}),
           },
         });
 
         for (const ri of dto.items) {
           const qty = new Decimal(ri.quantity);
+          if (qty.lte(0)) {
+            throw new BadRequestException(
+              `Return quantity must be positive for variant ${ri.variantId}`,
+            );
+          }
+
           const originalQty = saleQtyMap.get(ri.variantId);
 
           if (!originalQty) {
@@ -422,11 +566,15 @@ export class SalesService {
             );
           }
 
-          if (qty.gt(originalQty)) {
+          const alreadyReturned = returnedQtyMap.get(ri.variantId) ?? new Decimal(0);
+          const returnable = originalQty.minus(alreadyReturned);
+
+          if (qty.gt(returnable)) {
             throw new BadRequestException(
-              `Return quantity ${qty} exceeds original sale quantity ${originalQty} for variant ${ri.variantId}`,
+              `Return quantity ${qty} exceeds remaining returnable quantity ${returnable} for variant ${ri.variantId}`,
             );
           }
+          returnedQtyMap.set(ri.variantId, alreadyReturned.plus(qty));
 
           // Find the unit price from the original sale item
           const saleItem = sale.items.find((si) => si.variantId === ri.variantId);
@@ -485,6 +633,10 @@ export class SalesService {
           } else if (ri.condition === 'DAMAGED') {
             await applyStockDelta(tx as never, ri.variantId, warehouseId, {
               damagedQty: qty.toNumber(),
+            });
+          } else if (ri.condition === 'QUARANTINE') {
+            await applyStockDelta(tx as never, ri.variantId, warehouseId, {
+              quarantineQty: qty.toNumber(),
             });
           }
         }

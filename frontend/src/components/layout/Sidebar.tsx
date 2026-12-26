@@ -23,6 +23,9 @@ const navGroups: NavGroup[] = [
     label: 'Operations',
     items: [
       { label: 'Retail POS', to: '/app/pos', icon: '🛒', permission: 'sales:create' },
+      { label: 'Sales History', to: '/app/pos/sales', icon: '🧾', permission: 'sales:read' },
+      { label: 'Online Orders', to: '/app/online-orders', icon: '🛍', permission: 'online-orders:read' },
+      { label: 'Online Customers', to: '/app/online-customers', icon: '👥', permission: 'online-orders:read' },
       { label: 'Wholesale', to: '/app/wholesale', icon: '📦', permission: 'wholesale:read' },
       { label: 'Repair & Service', to: '/app/repair', icon: '🔧', permission: 'repair:read' },
     ],
@@ -32,6 +35,7 @@ const navGroups: NavGroup[] = [
     items: [
       { label: 'Stock Overview', to: '/app/inventory', icon: '📊', permission: 'inventory:read' },
       { label: 'Stock Counts', to: '/app/inventory/counts', icon: '📋', permission: 'inventory:count' },
+      { label: 'Stock Transfers', to: '/app/inventory/transfers', icon: '🔁', permission: 'inventory:transfer' },
     ],
   },
   {
@@ -46,6 +50,7 @@ const navGroups: NavGroup[] = [
     items: [
       { label: 'Products', to: '/app/products', icon: '📱', permission: 'products:read' },
       { label: 'Price Lists', to: '/app/products/prices', icon: '💰', permission: 'price-lists:read' },
+      { label: 'Customers', to: '/app/customers', icon: '👤', permission: 'customers:read' },
     ],
   },
   {
@@ -96,20 +101,23 @@ export function Sidebar({ collapsed }: SidebarProps) {
 
       {/* Nav */}
       <nav className="flex-1 overflow-y-auto py-2">
-        {navGroups.map((group) => (
-          <div key={group.label}>
-            {group.label && !collapsed && (
-              <div className="px-4 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-widest text-slate-500">
-                {group.label}
-              </div>
-            )}
-            {group.items.map((item) => {
-              if (item.permission && !hasPermission(item.permission)) return null;
-              return (
+        {navGroups.map((group) => {
+          const visibleItems = group.items.filter(
+            (item) => !item.permission || hasPermission(item.permission),
+          );
+          if (visibleItems.length === 0) return null;
+          return (
+            <div key={group.label || 'home'}>
+              {group.label && !collapsed && (
+                <div className="px-4 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-widest text-slate-500">
+                  {group.label}
+                </div>
+              )}
+              {visibleItems.map((item) => (
                 <NavLink
                   key={item.to}
                   to={item.to}
-                  end={item.to === '/app'}
+                  end
                   className={({ isActive }) =>
                     clsx(
                       'flex items-center gap-2.5 border-l-[3px] px-4 py-2 text-[13px] transition-colors',
@@ -122,10 +130,10 @@ export function Sidebar({ collapsed }: SidebarProps) {
                   <span className="w-4 text-center text-sm">{item.icon}</span>
                   {!collapsed && <span>{item.label}</span>}
                 </NavLink>
-              );
-            })}
-          </div>
-        ))}
+              ))}
+            </div>
+          );
+        })}
       </nav>
 
       {/* Footer */}

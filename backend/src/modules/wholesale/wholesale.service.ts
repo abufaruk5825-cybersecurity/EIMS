@@ -11,7 +11,6 @@ import { UserPayload } from '../../common/types/user-payload.type';
 import { PaginationDto, buildMeta } from '../../common/dto/pagination.dto';
 import {
   CreateQuotationDto,
-  UpdateQuotationDto,
   ConvertQuotationDto,
   FulfillOrderDto,
   RecordWholesalePaymentDto,
@@ -22,6 +21,7 @@ import {
   availableToSellForUpdate,
   applyStockDelta,
 } from '../../common/utils/sequence.util';
+import { assertSameCurrency } from '../../common/utils/currency.util';
 
 @Injectable()
 export class WholesaleService {
@@ -35,6 +35,7 @@ export class WholesaleService {
   private async buildLineData(
     items: Array<{ variantId: string; quantity: string; unitPrice?: string; discountPct?: string }>,
     priceField: 'wholesalePrice' | 'retailPrice' = 'wholesalePrice',
+    currency?: 'ETB' | 'USD',
   ) {
     const variantIds = [...new Set(items.map((i) => i.variantId))];
     const variants = await this.prisma.productVariant.findMany({
@@ -52,8 +53,33 @@ export class WholesaleService {
     let subtotal = new Decimal(0);
     let discountTotal = new Decimal(0);
 
+    // Block mixed-currency untyped quotations
+    if (!currency) {
+      const lineCurrencies = new Set(
+        items
+          .filter((i) => !i.unitPrice)
+          .map((i) => (variantMap.get(i.variantId) as { priceCurrency?: string | null })?.priceCurrency ?? 'UNSPECIFIED'),
+      );
+      if (lineCurrencies.size > 1) {
+        throw new BadRequestException(
+          `Cannot combine items with different or unclassified price currencies (${[...lineCurrencies].join(', ')}) in one quotation without specifying a currency and explicit unit prices.`,
+        );
+      }
+    }
+
     const lineData = items.map((item) => {
       const variant = variantMap.get(item.variantId)!;
+      const variantCurrency = (variant as { priceCurrency?: string | null }).priceCurrency ?? null;
+      if (currency && !variantCurrency && !item.unitPrice) {
+        throw new BadRequestException(
+          `Unclassified currency for ${variant.sku}: product variant price currency is not set. Classify it in Products or provide an explicit ${currency} unitPrice.`,
+        );
+      }
+      if (currency && variantCurrency && variantCurrency !== currency && !item.unitPrice) {
+        throw new BadRequestException(
+          `Currency mismatch for ${variant.sku}: priced in ${variantCurrency}, quotation is ${currency}. Provide an explicit ${currency} unitPrice.`,
+        );
+      }
       const qty = new Decimal(item.quantity);
       const unitPrice = item.unitPrice
         ? new Decimal(item.unitPrice)
@@ -93,7 +119,7 @@ export class WholesaleService {
     if (!customer) throw new NotFoundException('Customer not found');
 
     const { lineData, subtotal, discountTotal, taxTotal, total } =
-      await this.buildLineData(dto.items);
+      await this.buildLineData(dto.items, 'wholesalePrice', dto.currency);
 
     const quotation = await this.prisma.$transaction(async (tx) => {
       const ref = await nextRef(tx as never, 'seq_wholesale_quote', 'QUO');
@@ -104,6 +130,7 @@ export class WholesaleService {
           createdById: actor.sub,
           status: 'DRAFT',
           quotationRef: ref,
+          ...(dto.currency ? { currency: dto.currency } : {}),
           validUntil: dto.validUntil ? new Date(dto.validUntil) : null,
           notes: dto.notes,
           subtotal: subtotal.toFixed(4),
@@ -221,7 +248,11 @@ export class WholesaleService {
   async convertToOrder(id: string, dto: ConvertQuotationDto, actor: UserPayload) {
     const q = await this.prisma.quotation.findUnique({
       where: { id },
-      include: { items: true, customer: true, salesOrder: true },
+      include: {
+        items: true,
+        customer: { include: { creditLimits: true } },
+        salesOrder: true,
+      },
     });
 
     if (!q) throw new NotFoundException('Quotation not found');
@@ -232,13 +263,32 @@ export class WholesaleService {
       throw new ConflictException('Quotation has already been converted to an order');
     }
 
-    // Check credit limit if customer has one configured
-    const creditLimit = new Decimal(String(q.customer.creditLimit));
-    if (creditLimit.gt(0)) {
-      const outstanding = await this.getOutstandingBalance(q.customerId);
-      if (outstanding.plus(new Decimal(String(q.total))).gt(creditLimit)) {
+    // Check per-currency credit limit first; fall back to legacy customer.creditLimit only when currencies match
+    const qCurrency = (q as { currency?: string | null }).currency ?? null;
+    const creditLimits = ((q.customer as { creditLimits?: Array<{ currency: string; creditLimit: unknown; paymentTermDays: number }> }).creditLimits) ?? [];
+    const matchedLimit = qCurrency
+      ? creditLimits.find((cl) => cl.currency === qCurrency)
+      : undefined;
+
+    let effectiveLimit: Decimal | null = null;
+    let effectivePaymentTerms = q.customer.paymentTermDays;
+    if (matchedLimit) {
+      effectiveLimit = new Decimal(String(matchedLimit.creditLimit));
+      effectivePaymentTerms = matchedLimit.paymentTermDays;
+    } else {
+      const legacyLimit = new Decimal(String(q.customer.creditLimit));
+      const legacyCurrency = (q.customer as { creditCurrency?: string | null }).creditCurrency ?? null;
+      if (legacyLimit.gt(0) && (!legacyCurrency || !qCurrency || legacyCurrency === qCurrency)) {
+        effectiveLimit = legacyLimit;
+      }
+    }
+
+    if (effectiveLimit && effectiveLimit.gt(0)) {
+      const outstanding = await this.getOutstandingBalance(q.customerId, qCurrency);
+      if (outstanding.plus(new Decimal(String(q.total))).gt(effectiveLimit)) {
+        const label = qCurrency ? ` ${qCurrency}` : '';
         throw new BadRequestException(
-          `Credit limit exceeded. Limit: ${creditLimit.toFixed(2)}, Outstanding: ${outstanding.toFixed(2)}, Order: ${new Decimal(String(q.total)).toFixed(2)}`,
+          `Credit limit exceeded. Limit: ${effectiveLimit.toFixed(2)}${label}, Outstanding: ${outstanding.toFixed(2)}${label}, Order: ${new Decimal(String(q.total)).toFixed(2)}${label}`,
         );
       }
     }
@@ -255,7 +305,8 @@ export class WholesaleService {
             createdById: actor.sub,
             status: 'CONFIRMED',
             orderRef,
-            paymentTermDays: dto.paymentTermDays ?? q.customer.paymentTermDays,
+            ...(qCurrency ? { currency: qCurrency as never } : {}),
+            paymentTermDays: dto.paymentTermDays ?? effectivePaymentTerms,
             notes: dto.notes,
             subtotal: q.subtotal,
             discountTotal: q.discountTotal,
@@ -317,8 +368,8 @@ export class WholesaleService {
               },
             });
 
+            // Reserve stock: increment reservedQty only (available = onHand - reserved - repairResv)
             await applyStockDelta(tx as never, qi.variantId, warehouse.id, {
-              onHandQty: qty.negated().toNumber(),
               reservedQty: qty.toNumber(),
             });
           }
@@ -394,6 +445,9 @@ export class WholesaleService {
     if (order.status === 'FULFILLED') {
       throw new BadRequestException('Fulfilled orders cannot be cancelled');
     }
+    if (order.status === 'CANCELLED') {
+      throw new ConflictException('Order is already cancelled');
+    }
 
     // Find warehouse via stock movements
     const mv = await this.prisma.stockMovement.findFirst({
@@ -425,8 +479,8 @@ export class WholesaleService {
                 },
               });
 
+              // Release reservation: decrement reservedQty only (onHand was never decremented)
               await applyStockDelta(tx as never, item.variantId, mv.warehouseId, {
-                onHandQty: qty.toNumber(),
                 reservedQty: qty.negated().toNumber(),
               });
             }
@@ -481,6 +535,8 @@ export class WholesaleService {
           skuSnapshot: string;
           quantity: Decimal;
           unitPriceSnapshot: Decimal;
+          unitCostSnapshot: Decimal;
+          costCurrency: string | null;
           discountPct: Decimal;
           taxPct: Decimal;
           lineTotal: Decimal;
@@ -516,6 +572,8 @@ export class WholesaleService {
             skuSnapshot: variant.sku,
             quantity: fulfillQty,
             unitPriceSnapshot: unitPrice,
+            unitCostSnapshot: new Decimal(String(variant.costPrice)),
+            costCurrency: (variant as { costCurrency?: string | null }).costCurrency ?? null,
             discountPct,
             taxPct,
             lineTotal,
@@ -531,7 +589,7 @@ export class WholesaleService {
             },
           });
 
-          // Write WHOLESALE_SALE movement (releases reservation → sold)
+          // Write WHOLESALE_SALE movement (releases reservation → dispatched/sold)
           await tx.stockMovement.create({
             data: {
               variantId: item.variantId,
@@ -547,10 +605,15 @@ export class WholesaleService {
             },
           });
 
-          // Release reservation, net stock already deducted at order conversion
+          // Dispatch stock: decrement both onHandQty and reservedQty
           await applyStockDelta(tx as never, item.variantId, dto.warehouseId, {
+            onHandQty: fulfillQty.negated().toNumber(),
             reservedQty: fulfillQty.negated().toNumber(),
           });
+        }
+
+        if (lineData.length === 0) {
+          throw new BadRequestException('All selected items have already been fulfilled');
         }
 
         const taxTotal = new Decimal(0);
@@ -559,11 +622,13 @@ export class WholesaleService {
         const dueDate = new Date();
         dueDate.setDate(dueDate.getDate() + (order.paymentTermDays ?? 30));
 
+        const orderCurrency = (order as { currency?: string | null }).currency ?? null;
         const inv = await tx.wholesaleInvoice.create({
           data: {
             orderId,
             customerId: order.customerId ?? null,
             invoiceNumber,
+            ...(orderCurrency ? { currency: orderCurrency as never } : {}),
             status: 'ISSUED',
             dueDate,
             subtotal: subtotal.toFixed(4),
@@ -582,6 +647,8 @@ export class WholesaleService {
             skuSnapshot: l.skuSnapshot,
             quantity: l.quantity.toFixed(4),
             unitPriceSnapshot: l.unitPriceSnapshot.toFixed(4),
+            unitCostSnapshot: l.unitCostSnapshot.toFixed(4),
+            ...(l.costCurrency ? { costCurrency: l.costCurrency as never } : {}),
             discountPct: l.discountPct.toFixed(2),
             taxPct: l.taxPct.toFixed(2),
             lineTotal: l.lineTotal.toFixed(4),
@@ -675,6 +742,11 @@ export class WholesaleService {
       throw new BadRequestException('Cannot record payment on a voided invoice');
     }
 
+    const invCurrency = (invoice as { currency?: string | null }).currency ?? null;
+    if (invCurrency && dto.currency) {
+      assertSameCurrency(invCurrency, dto.currency, 'wholesale payment');
+    }
+
     const amount = new Decimal(dto.amount);
     const totalInvoice = new Decimal(String(invoice.total));
     const paidSoFar = new Decimal(String(invoice.paidAmount));
@@ -695,6 +767,7 @@ export class WholesaleService {
           invoiceId,
           method: dto.method as never,
           amount: amount.toFixed(4),
+          ...(invCurrency ? { currency: invCurrency as never } : {}),
           reference: dto.reference ?? null,
           recordedById: actor.sub,
         },
@@ -742,6 +815,11 @@ export class WholesaleService {
         }
 
         const qty = new Decimal(ci.quantity);
+        if (qty.lte(0)) {
+          throw new BadRequestException(
+            `Credit note quantity must be positive for variant ${ci.variantId}`,
+          );
+        }
         const unitPrice = ci.unitPrice
           ? new Decimal(ci.unitPrice)
           : new Decimal(String(invoiceItem.unitPriceSnapshot));
@@ -757,12 +835,14 @@ export class WholesaleService {
         };
       });
 
+      const invCurrency = (invoice as { currency?: string | null }).currency ?? null;
       const cn = await tx.creditNote.create({
         data: {
           invoiceId,
           creditNoteRef: ref,
           reason: dto.reason,
           amount: creditAmount.toFixed(4),
+          ...(invCurrency ? { currency: invCurrency as never } : {}),
           issuedById: actor.sub,
         },
       });
@@ -787,11 +867,15 @@ export class WholesaleService {
 
   // ── Receivables helper ────────────────────────────────────────────────────
 
-  private async getOutstandingBalance(customerId: string): Promise<Decimal> {
+  private async getOutstandingBalance(
+    customerId: string,
+    currency?: string | null,
+  ): Promise<Decimal> {
     const invoices = await this.prisma.wholesaleInvoice.findMany({
       where: {
         customerId,
         status: { in: ['ISSUED', 'PARTIALLY_PAID', 'OVERDUE'] },
+        ...(currency ? { currency: currency as never } : {}),
       },
       select: { total: true, paidAmount: true },
     });
@@ -820,6 +904,7 @@ export class WholesaleService {
         select: {
           id: true,
           invoiceNumber: true,
+          currency: true,
           status: true,
           total: true,
           paidAmount: true,
@@ -841,3 +926,4 @@ export class WholesaleService {
     return { data, meta: buildMeta(total, page, limit) };
   }
 }
+

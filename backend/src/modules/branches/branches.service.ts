@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 import { UserPayload } from '../../common/types/user-payload.type';
@@ -18,14 +18,23 @@ export class BranchesService {
 
   // ── Branches ──────────────────────────────────────────────────────────────
 
-  async findAllBranches(withInactive?: boolean) {
+  async findAllBranches(withInactive?: boolean, actor?: UserPayload) {
+    const isGlobal = !actor || actor.isGlobalScope;
+    const assigned = actor?.assignedBranchIds ?? [];
+    if (!isGlobal && assigned.length === 0) {
+      return [];
+    }
+
     return this.prisma.branch.findMany({
-      where: withInactive ? undefined : { isActive: true },
+      where: {
+        ...(withInactive ? {} : { isActive: true }),
+        ...(!isGlobal ? { id: { in: assigned } } : {}),
+      },
       orderBy: { name: 'asc' },
       include: {
         warehouses: {
           where: { isActive: true },
-          select: { id: true, name: true, isDefault: true },
+          select: { id: true, name: true, isDefault: true, isOnlineFulfillment: true },
           orderBy: { name: 'asc' },
         },
         _count: { select: { warehouses: true } },
@@ -94,11 +103,25 @@ export class BranchesService {
 
   // ── Warehouses ────────────────────────────────────────────────────────────
 
-  async findAllWarehouses(branchId?: string) {
+  async findAllWarehouses(branchId?: string, actor?: UserPayload) {
+    const isGlobal = !actor || actor.isGlobalScope;
+    const assigned = actor?.assignedBranchIds ?? [];
+
+    if (branchId && !isGlobal && !assigned.includes(branchId)) {
+      throw new ForbiddenException('You do not have access to warehouses for this branch');
+    }
+    if (!branchId && !isGlobal && assigned.length === 0) {
+      return [];
+    }
+
     return this.prisma.warehouse.findMany({
       where: {
         isActive: true,
-        ...(branchId ? { branchId } : {}),
+        ...(branchId
+          ? { branchId }
+          : !isGlobal
+            ? { branchId: { in: assigned } }
+            : {}),
       },
       orderBy: [{ isDefault: 'desc' }, { name: 'asc' }],
       include: {
@@ -126,6 +149,7 @@ export class BranchesService {
           branchId: dto.branchId,
           name: dto.name,
           isDefault: dto.isDefault ?? false,
+          isOnlineFulfillment: dto.isOnlineFulfillment ?? false,
         },
       });
     });
@@ -157,6 +181,7 @@ export class BranchesService {
         data: {
           name: dto.name,
           isDefault: dto.isDefault,
+          isOnlineFulfillment: dto.isOnlineFulfillment,
         },
       });
     });

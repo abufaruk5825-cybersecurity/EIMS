@@ -12,7 +12,7 @@ import { RepairService } from './repair.service';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { UserPayload } from '../../common/types/user-payload.type';
-import { PaginationDto } from '../../common/dto/pagination.dto';
+import { RepairListQueryDto } from '../../common/dto/list-query.dto';
 import {
   CreateRepairJobDto,
   UpdateRepairJobDto,
@@ -38,14 +38,8 @@ export class RepairController {
   @Get()
   @RequirePermission('repair:read')
   @ApiOperation({ summary: 'List repair jobs (paginated, filterable)' })
-  findAll(
-    @Query() pagination: PaginationDto,
-    @Query('branchId') branchId?: string,
-    @Query('technicianId') technicianId?: string,
-    @Query('status') status?: string,
-    @Query('customerId') customerId?: string,
-  ) {
-    return this.repairService.findAll(pagination, branchId, technicianId, status, customerId);
+  findAll(@Query() query: RepairListQueryDto) {
+    return this.repairService.findAll(query, query.branchId, query.technicianId, query.status, query.customerId);
   }
 
   @Post()

@@ -63,6 +63,11 @@ export class CreateWarehouseDto {
   @IsOptional()
   @IsBoolean()
   isDefault?: boolean;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  isOnlineFulfillment?: boolean;
 }
 
 export class UpdateWarehouseDto {
@@ -77,4 +82,9 @@ export class UpdateWarehouseDto {
   @IsOptional()
   @IsBoolean()
   isDefault?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  isOnlineFulfillment?: boolean;
 }

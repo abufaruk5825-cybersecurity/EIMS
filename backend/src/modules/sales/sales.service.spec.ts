@@ -2,6 +2,7 @@ import { Test } from '@nestjs/testing';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
 import { SalesService } from './sales.service';
@@ -181,6 +182,36 @@ describe('SalesService', () => {
           actor,
         ),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it('rejects discount above role threshold without sales:discount-override', async () => {
+      prisma.productVariant.findMany.mockResolvedValue([makeVariant()]);
+      await expect(
+        service.create(
+          {
+            branchId: 'b-1',
+            warehouseId: 'wh-1',
+            items: [{ variantId: 'v-1', quantity: '1', discountPct: '25.00' }],
+            payments: [{ method: 'CASH', amount: '261.75' }],
+          } as never,
+          { sub: 'cashier-1', email: 'c@eims.local', permissions: ['sales:create'] } as never,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('rejects unit price override without sales:price-override', async () => {
+      prisma.productVariant.findMany.mockResolvedValue([makeVariant()]);
+      await expect(
+        service.create(
+          {
+            branchId: 'b-1',
+            warehouseId: 'wh-1',
+            items: [{ variantId: 'v-1', quantity: '1', unitPrice: '200.00' }],
+            payments: [{ method: 'CASH', amount: '200.00' }],
+          } as never,
+          { sub: 'cashier-1', email: 'c@eims.local', permissions: ['sales:create'] } as never,
+        ),
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 

@@ -7,6 +7,7 @@ import {
   CreateCustomerDto,
   UpdateCustomerDto,
   UpdateCreditDto,
+  UpsertCustomerCreditLimitDto,
 } from './dto/customer.dto';
 
 @Injectable()
@@ -51,7 +52,17 @@ export class CustomersService {
           address: true,
           priceTier: true,
           creditLimit: true,
+          creditCurrency: true,
           paymentTermDays: true,
+          creditLimits: {
+            select: {
+              id: true,
+              currency: true,
+              creditLimit: true,
+              paymentTermDays: true,
+            },
+            orderBy: { currency: 'asc' },
+          },
           isActive: true,
           createdAt: true,
         },
@@ -65,6 +76,9 @@ export class CustomersService {
     const customer = await this.prisma.customer.findUnique({
       where: { id },
       include: {
+        creditLimits: {
+          orderBy: { currency: 'asc' },
+        },
         _count: {
           select: { sales: true, salesOrders: true, repairJobs: true },
         },
@@ -85,6 +99,7 @@ export class CustomersService {
         taxNumber: dto.taxNumber,
         priceTier: (dto.priceTier ?? 'RETAIL') as never,
         creditLimit: dto.creditLimit ?? '0',
+        ...(dto.creditCurrency !== undefined ? { creditCurrency: dto.creditCurrency } : {}),
         paymentTermDays: dto.paymentTermDays ?? 0,
         isWalkIn: false,
       },
@@ -158,9 +173,10 @@ export class CustomersService {
       where: { id },
       data: {
         creditLimit: dto.creditLimit,
+        ...(dto.creditCurrency !== undefined ? { creditCurrency: dto.creditCurrency } : {}),
         paymentTermDays: dto.paymentTermDays,
       },
-      select: { id: true, creditLimit: true, paymentTermDays: true },
+      select: { id: true, creditLimit: true, creditCurrency: true, paymentTermDays: true },
     });
 
     await this.audit.log({
@@ -179,5 +195,49 @@ export class CustomersService {
     });
 
     return updated;
+  }
+
+  async upsertCreditLimit(
+    id: string,
+    dto: UpsertCustomerCreditLimitDto,
+    actor: UserPayload,
+  ) {
+    const customer = await this.prisma.customer.findUnique({ where: { id } });
+    if (!customer) throw new NotFoundException('Customer not found');
+
+    const record = await this.prisma.customerCreditLimit.upsert({
+      where: {
+        customerId_currency: {
+          customerId: id,
+          currency: dto.currency,
+        },
+      },
+      create: {
+        customerId: id,
+        currency: dto.currency,
+        creditLimit: dto.creditLimit,
+        paymentTermDays: dto.paymentTermDays ?? 0,
+      },
+      update: {
+        creditLimit: dto.creditLimit,
+        ...(dto.paymentTermDays !== undefined
+          ? { paymentTermDays: dto.paymentTermDays }
+          : {}),
+      },
+    });
+
+    await this.audit.log({
+      actor: { id: actor.sub, email: actor.email },
+      action: 'CUSTOMER_CREDIT_LIMIT_UPSERTED',
+      entityType: 'customer',
+      entityId: id,
+      afterData: {
+        currency: dto.currency,
+        creditLimit: dto.creditLimit,
+        paymentTermDays: record.paymentTermDays,
+      },
+    });
+
+    return record;
   }
 }

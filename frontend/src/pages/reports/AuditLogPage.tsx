@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { reportsService } from '../../services/reports.service';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { DataTable } from '../../components/ui/DataTable';
+import { Button } from '../../components/ui/Button';
 
 interface AuditEntry { id: string; actorEmail: string; action: string; entityType: string; entityId?: string; createdAt: string; }
 
@@ -13,7 +14,7 @@ export function AuditLogPage() {
   const [entityType, setEntityType] = useState('');
   const [page, setPage] = useState(1);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error } = useQuery({
     queryKey: ['audit-log', from, to, action, entityType, page],
     queryFn: () => reportsService.getAuditLog({ from: from || undefined, to: to || undefined, action: action || undefined, entityType: entityType || undefined, page, limit: 50 }),
   });
@@ -24,7 +25,12 @@ export function AuditLogPage() {
   return (
     <div>
       <PageHeader title="Audit Log" subtitle="Immutable record of all system actions — append-only, no entry can be deleted" />
-      <div className="mb-4 flex flex-wrap gap-3">
+      {error && (
+        <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          Failed to load audit log: {error.message}
+        </div>
+      )}
+      <div className="mb-4 flex flex-wrap items-end gap-3">
         <div>
           <label className="mb-1 block text-xs font-semibold text-gray-600">From</label>
           <input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); }} className="rounded-lg border border-gray-300 px-3 py-2 text-sm" />
@@ -41,6 +47,21 @@ export function AuditLogPage() {
           <label className="mb-1 block text-xs font-semibold text-gray-600">Entity type</label>
           <input value={entityType} onChange={(e) => { setEntityType(e.target.value); setPage(1); }} placeholder="e.g. sale" className="rounded-lg border border-gray-300 px-3 py-2 text-sm" />
         </div>
+        {(from || to || action || entityType) && (
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              setFrom('');
+              setTo('');
+              setAction('');
+              setEntityType('');
+              setPage(1);
+            }}
+          >
+            Clear
+          </Button>
+        )}
       </div>
 
       <DataTable<AuditEntry>
@@ -54,7 +75,9 @@ export function AuditLogPage() {
         data={rows}
         keyFn={(e) => e.id}
         loading={isLoading}
-        emptyMessage="No audit log entries in this period."
+        emptyIcon="🔍"
+        emptyTitle="No matching audit entries"
+        emptyMessage="All authentication, catalog, inventory, sales, wholesale, purchasing, and repair events are recorded automatically."
       />
 
       {meta && (meta.totalPages ?? 0) > 1 && (

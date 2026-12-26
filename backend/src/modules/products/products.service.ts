@@ -8,6 +8,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 import { UserPayload } from '../../common/types/user-payload.type';
 import { PaginationDto, buildMeta } from '../../common/dto/pagination.dto';
+import { resolveOnlineEtbPrice } from '../../common/utils/currency.util';
 import {
   CreateProductDto,
   UpdateProductDto,
@@ -18,6 +19,7 @@ import {
 } from './dto/product.dto';
 import { CreateCategoryDto, UpdateCategoryDto } from './dto/category.dto';
 import { CreateBrandDto, UpdateBrandDto } from './dto/brand.dto';
+import { removeLocalProductImageFile } from './product-image.util';
 
 // ─── Category operations ───────────────────────────────────────────────────
 
@@ -243,6 +245,12 @@ export class ProductsService {
           id: true,
           name: true,
           model: true,
+          imageUrl: true,
+          isPublished: true,
+          publishedAt: true,
+          slug: true,
+          shortDescription: true,
+          specifications: true,
           isActive: true,
           isSerialTracked: true,
           warrantyDays: true,
@@ -286,6 +294,11 @@ export class ProductsService {
     if (!category) throw new BadRequestException('Category not found');
     if (!brand) throw new BadRequestException('Brand not found');
 
+    const normalizedSlug =
+      dto.slug !== undefined
+        ? dto.slug.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '') || null
+        : undefined;
+
     const product = await this.prisma.product.create({
       data: {
         categoryId: dto.categoryId,
@@ -295,6 +308,20 @@ export class ProductsService {
         description: dto.description,
         warrantyDays: dto.warrantyDays,
         isSerialTracked: dto.isSerialTracked ?? false,
+        imageUrl: dto.imageUrl ?? null,
+        ...(dto.isPublished !== undefined
+          ? {
+              isPublished: dto.isPublished,
+              publishedAt: dto.isPublished ? new Date() : null,
+            }
+          : {}),
+        ...(normalizedSlug !== undefined ? { slug: normalizedSlug } : {}),
+        ...(dto.shortDescription !== undefined
+          ? { shortDescription: dto.shortDescription.trim() || null }
+          : {}),
+        ...(dto.specifications !== undefined
+          ? { specifications: dto.specifications as never }
+          : {}),
       },
     });
 
@@ -303,7 +330,7 @@ export class ProductsService {
       action: 'PRODUCT_CREATED',
       entityType: 'product',
       entityId: product.id,
-      afterData: { name: product.name, categoryId: dto.categoryId },
+      afterData: { name: product.name, categoryId: dto.categoryId, hasImage: Boolean(product.imageUrl) },
     });
 
     return product;
@@ -332,8 +359,43 @@ export class ProductsService {
         description: dto.description,
         warrantyDays: dto.warrantyDays,
         isSerialTracked: dto.isSerialTracked,
+        ...(dto.imageUrl !== undefined ? { imageUrl: dto.imageUrl } : {}),
+        ...(dto.isPublished !== undefined
+          ? {
+              isPublished: dto.isPublished,
+              publishedAt: dto.isPublished ? (before.publishedAt ?? new Date()) : null,
+            }
+          : {}),
+        ...(dto.slug !== undefined
+          ? {
+              slug:
+                dto.slug.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '') ||
+                null,
+            }
+          : {}),
+        ...(dto.shortDescription !== undefined
+          ? { shortDescription: dto.shortDescription.trim() || null }
+          : {}),
+        ...(dto.specifications !== undefined ? { specifications: dto.specifications as never } : {}),
       },
     });
+
+    // Clean up replaced/removed local upload file only if no other product/variant references it
+    if (
+      dto.imageUrl !== undefined &&
+      before.imageUrl &&
+      before.imageUrl !== updated.imageUrl &&
+      typeof this.prisma.product.count === 'function' &&
+      typeof this.prisma.productVariant.count === 'function'
+    ) {
+      const [otherProducts, otherVariants] = await Promise.all([
+        this.prisma.product.count({ where: { imageUrl: before.imageUrl, id: { not: id } } }),
+        this.prisma.productVariant.count({ where: { imageUrl: before.imageUrl } }),
+      ]);
+      if (otherProducts === 0 && otherVariants === 0) {
+        removeLocalProductImageFile(before.imageUrl);
+      }
+    }
 
     await this.audit.log({
       actor: { id: actor.sub, email: actor.email },
@@ -366,6 +428,97 @@ export class ProductsService {
 
   // ── Variants ──────────────────────────────────────────────────────────────
 
+  async findAllVariants(
+    pagination: PaginationDto,
+    search?: string,
+    categoryId?: string,
+    warehouseId?: string,
+  ) {
+    const page = pagination.page ?? 1;
+    const limit = pagination.take ?? pagination.limit ?? 50;
+
+    const where = {
+      isActive: true,
+      product: {
+        isActive: true,
+        ...(categoryId ? { categoryId } : {}),
+      },
+      ...(search
+        ? {
+            OR: [
+              { sku: { contains: search, mode: 'insensitive' as const } },
+              { product: { name: { contains: search, mode: 'insensitive' as const } } },
+              { barcodes: { some: { barcode: { contains: search, mode: 'insensitive' as const } } } },
+            ],
+          }
+        : {}),
+    };
+
+    const [total, variants] = await this.prisma.$transaction([
+      this.prisma.productVariant.count({ where }),
+      this.prisma.productVariant.findMany({
+        where,
+        orderBy: { sku: 'asc' },
+        skip: (page - 1) * limit,
+        take: limit,
+        include: {
+          product: {
+            select: {
+              id: true,
+              name: true,
+              model: true,
+              imageUrl: true,
+              category: { select: { id: true, name: true } },
+              brand: { select: { id: true, name: true } },
+            },
+          },
+          barcodes: { select: { barcode: true, isPrimary: true } },
+          ...(warehouseId
+            ? {
+                stockBalances: {
+                  where: { warehouseId },
+                  select: {
+                    onHandQty: true,
+                    reservedQty: true,
+                    repairResvQty: true,
+                    onlineResvQty: true,
+                  },
+                },
+              }
+            : {}),
+        },
+      }),
+    ]);
+
+    if (!warehouseId) {
+      return { data: variants, meta: buildMeta(total, page, limit) };
+    }
+
+    const enriched = variants.map((v) => {
+      const bal = (
+        v as {
+          stockBalances?: Array<{
+            onHandQty: unknown;
+            reservedQty: unknown;
+            repairResvQty: unknown;
+            onlineResvQty?: unknown;
+          }>;
+        }
+      ).stockBalances?.[0];
+      const onHand = bal ? Number(bal.onHandQty) : 0;
+      const reserved = bal ? Number(bal.reservedQty) : 0;
+      const repairResv = bal ? Number(bal.repairResvQty) : 0;
+      const onlineResv = bal ? Number(bal.onlineResvQty ?? 0) : 0;
+      const availableStock = Math.max(0, onHand - reserved - repairResv - onlineResv);
+      return {
+        ...v,
+        availableStock: String(availableStock),
+      };
+    });
+
+    return { data: enriched, meta: buildMeta(total, page, limit) };
+  }
+
   async createVariant(productId: string, dto: CreateVariantDto, actor: UserPayload) {
     const product = await this.prisma.product.findUnique({ where: { id: productId } });
     if (!product) throw new NotFoundException('Product not found');
@@ -375,6 +528,27 @@ export class ProductsService {
     });
     if (skuExists) throw new ConflictException('SKU already exists');
 
+    if (dto.onlinePrice !== undefined && dto.onlinePrice !== null) {
+      const parsed = Number(dto.onlinePrice);
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        throw new BadRequestException('onlinePrice must be greater than 0');
+      }
+    }
+
+    if (dto.isPublishedOnline === true) {
+      const resolvedEtb = resolveOnlineEtbPrice({
+        sku: dto.sku,
+        retailPrice: dto.retailPrice,
+        onlinePrice: dto.onlinePrice,
+        priceCurrency: dto.priceCurrency ?? null,
+      });
+      if (!resolvedEtb) {
+        throw new BadRequestException(
+          'Publishing a variant online requires either priceCurrency=ETB or an explicit ETB onlinePrice.',
+        );
+      }
+    }
+
     const variant = await this.prisma.productVariant.create({
       data: {
         productId,
@@ -383,9 +557,16 @@ export class ProductsService {
         retailPrice: dto.retailPrice,
         wholesalePrice: dto.wholesalePrice,
         costPrice: dto.costPrice,
+        ...(dto.priceCurrency !== undefined ? { priceCurrency: dto.priceCurrency } : {}),
+        ...(dto.costCurrency !== undefined ? { costCurrency: dto.costCurrency } : {}),
+        onlineCurrency: 'ETB',
         unitOfMeasure: dto.unitOfMeasure ?? 'Each',
         reorderPoint: dto.reorderPoint ?? 5,
         imageUrl: dto.imageUrl,
+        ...(dto.isPublishedOnline !== undefined
+          ? { isPublishedOnline: dto.isPublishedOnline }
+          : {}),
+        ...(dto.onlinePrice !== undefined ? { onlinePrice: dto.onlinePrice } : {}),
       },
     });
 
@@ -394,7 +575,12 @@ export class ProductsService {
       action: 'VARIANT_CREATED',
       entityType: 'productVariant',
       entityId: variant.id,
-      afterData: { sku: variant.sku, productId },
+      afterData: {
+        sku: variant.sku,
+        productId,
+        isPublishedOnline: dto.isPublishedOnline,
+        onlinePrice: dto.onlinePrice,
+      },
     });
 
     return variant;
@@ -411,6 +597,51 @@ export class ProductsService {
       if (conflict) throw new ConflictException('SKU already exists');
     }
 
+    if (dto.onlinePrice !== undefined && dto.onlinePrice !== null) {
+      const parsed = Number(dto.onlinePrice);
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        throw new BadRequestException('onlinePrice must be greater than 0');
+      }
+    }
+
+    const existingVariant = variant as {
+      retailPrice?: unknown;
+      onlinePrice?: unknown;
+      priceCurrency?: string | null;
+      isPublishedOnline?: boolean;
+    };
+    const nextPublishedOnline =
+      dto.isPublishedOnline !== undefined
+        ? dto.isPublishedOnline
+        : Boolean(existingVariant.isPublishedOnline);
+    const nextPriceCurrency =
+      dto.priceCurrency !== undefined
+        ? dto.priceCurrency
+        : (existingVariant.priceCurrency ?? null);
+    const nextOnlinePrice =
+      dto.onlinePrice !== undefined ? dto.onlinePrice : existingVariant.onlinePrice;
+    const nextRetailPrice =
+      dto.retailPrice !== undefined ? dto.retailPrice : existingVariant.retailPrice;
+
+    if (
+      nextPublishedOnline &&
+      (dto.isPublishedOnline !== undefined ||
+        dto.priceCurrency !== undefined ||
+        dto.onlinePrice !== undefined)
+    ) {
+      const resolvedEtb = resolveOnlineEtbPrice({
+        sku: dto.sku ?? variant.sku,
+        retailPrice: nextRetailPrice,
+        onlinePrice: nextOnlinePrice,
+        priceCurrency: nextPriceCurrency,
+      });
+      if (!resolvedEtb) {
+        throw new BadRequestException(
+          `Variant ${dto.sku ?? variant.sku} cannot be published online without priceCurrency=ETB or an explicit ETB onlinePrice.`,
+        );
+      }
+    }
+
     const updated = await this.prisma.productVariant.update({
       where: { id },
       data: {
@@ -419,9 +650,15 @@ export class ProductsService {
         retailPrice: dto.retailPrice,
         wholesalePrice: dto.wholesalePrice,
         costPrice: dto.costPrice,
+        ...(dto.priceCurrency !== undefined ? { priceCurrency: dto.priceCurrency } : {}),
+        ...(dto.costCurrency !== undefined ? { costCurrency: dto.costCurrency } : {}),
         unitOfMeasure: dto.unitOfMeasure,
         reorderPoint: dto.reorderPoint,
         imageUrl: dto.imageUrl,
+        ...(dto.isPublishedOnline !== undefined
+          ? { isPublishedOnline: dto.isPublishedOnline }
+          : {}),
+        ...(dto.onlinePrice !== undefined ? { onlinePrice: dto.onlinePrice } : {}),
       },
     });
 
@@ -430,7 +667,13 @@ export class ProductsService {
       action: 'VARIANT_UPDATED',
       entityType: 'productVariant',
       entityId: id,
-      afterData: { sku: updated.sku },
+      afterData: {
+        sku: updated.sku,
+        ...(dto.isPublishedOnline !== undefined
+          ? { isPublishedOnline: dto.isPublishedOnline }
+          : {}),
+        ...(dto.onlinePrice !== undefined ? { onlinePrice: dto.onlinePrice } : {}),
+      },
     });
 
     return updated;
@@ -465,6 +708,7 @@ export class ProductsService {
       data: {
         retailPrice: dto.retailPrice,
         wholesalePrice: dto.wholesalePrice,
+        ...(dto.priceCurrency !== undefined ? { priceCurrency: dto.priceCurrency } : {}),
       },
     });
 

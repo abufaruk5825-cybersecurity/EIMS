@@ -2,7 +2,7 @@
  * Phase 8 — Areas 1, 7: Branches and warehouses service tests.
  */
 import { Test } from '@nestjs/testing';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { BranchesService } from './branches.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../audit/audit.service';
@@ -99,5 +99,34 @@ describe('BranchesService', () => {
 
     const result = await service.archiveWarehouse('wh-2', actor);
     expect(result.isActive).toBe(false);
+  });
+
+  it('scopes branch and warehouse reads for non-global users', async () => {
+    const branchUser = {
+      sub: 'u-bm',
+      email: 'bm@eims.local',
+      isGlobalScope: false,
+      assignedBranchIds: ['b-1'],
+    } as never;
+
+    await service.findAllBranches(false, branchUser);
+    expect(prisma.branch.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: { in: ['b-1'] } }),
+      }),
+    );
+
+    await expect(service.findAllWarehouses('b-2', branchUser)).rejects.toThrow(
+      ForbiddenException,
+    );
+
+    const noBranchUser = {
+      sub: 'u-none',
+      email: 'none@eims.local',
+      isGlobalScope: false,
+      assignedBranchIds: [],
+    } as never;
+    expect(await service.findAllBranches(false, noBranchUser)).toEqual([]);
+    expect(await service.findAllWarehouses(undefined, noBranchUser)).toEqual([]);
   });
 });

@@ -53,18 +53,25 @@ export class HttpExceptionFilter implements ExceptionFilter {
         }
       }
       errorCode = this.statusToCode(status);
-    }
-
-    // ── Prisma known request errors (P2002 unique violation, P2025 not found) ──
-    const maybeKnown = exception as PrismaKnownError | undefined;
-    if (isObject(exception) && typeof maybeKnown?.code === 'string') {
+    } else if (isObject(exception) && typeof exception['code'] === 'string') {
+      // ── Prisma known request errors (P2002 unique violation, P2003 FK, P2025 not found) ──
+      const maybeKnown = exception as unknown as PrismaKnownError;
       status = HttpStatus.CONFLICT;
       errorCode = 'DATABASE_CONFLICT';
 
       if (maybeKnown.code === 'P2002') {
-        const target = maybeKnown.meta?.target?.join(', ');
+        const rawTarget = maybeKnown.meta?.target;
+        const target = Array.isArray(rawTarget)
+          ? rawTarget.join(', ')
+          : typeof rawTarget === 'string'
+            ? rawTarget
+            : '';
         message = `A record with this ${target || 'value'} already exists`;
         errorCode = 'DUPLICATE_VALUE';
+      } else if (maybeKnown.code === 'P2003') {
+        status = HttpStatus.BAD_REQUEST;
+        message = 'Referenced record does not exist or is in use';
+        errorCode = 'FOREIGN_KEY_VIOLATION';
       } else if (maybeKnown.code === 'P2025') {
         status = HttpStatus.NOT_FOUND;
         message = 'Record not found';

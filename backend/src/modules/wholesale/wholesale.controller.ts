@@ -1,10 +1,10 @@
-import { Controller, Get, Post, Patch, Body, Param, Query } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Query } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { WholesaleService } from './wholesale.service';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { UserPayload } from '../../common/types/user-payload.type';
-import { PaginationDto } from '../../common/dto/pagination.dto';
+import { ReceivablesListQueryDto, WholesaleListQueryDto } from '../../common/dto/list-query.dto';
 import {
   CreateQuotationDto,
   ConvertQuotationDto,
@@ -24,12 +24,8 @@ export class WholesaleController {
   @Get('quotations')
   @RequirePermission('wholesale:read')
   @ApiOperation({ summary: 'List quotations' })
-  findAllQuotations(
-    @Query() pagination: PaginationDto,
-    @Query('customerId') customerId?: string,
-    @Query('status') status?: string,
-  ) {
-    return this.wholesaleService.findAllQuotations(pagination, customerId, status);
+  findAllQuotations(@Query() query: WholesaleListQueryDto) {
+    return this.wholesaleService.findAllQuotations(query, query.customerId, query.status);
   }
 
   @Post('quotations')
@@ -76,12 +72,8 @@ export class WholesaleController {
   @Get('orders')
   @RequirePermission('wholesale:read')
   @ApiOperation({ summary: 'List sales orders' })
-  findAllOrders(
-    @Query() pagination: PaginationDto,
-    @Query('customerId') customerId?: string,
-    @Query('status') status?: string,
-  ) {
-    return this.wholesaleService.findAllOrders(pagination, customerId, status);
+  findAllOrders(@Query() query: WholesaleListQueryDto) {
+    return this.wholesaleService.findAllOrders(query, query.customerId, query.status);
   }
 
   @Get('orders/:id')
@@ -114,12 +106,8 @@ export class WholesaleController {
   @Get('invoices')
   @RequirePermission('wholesale:read')
   @ApiOperation({ summary: 'List wholesale invoices' })
-  findAllInvoices(
-    @Query() pagination: PaginationDto,
-    @Query('customerId') customerId?: string,
-    @Query('status') status?: string,
-  ) {
-    return this.wholesaleService.findAllInvoices(pagination, customerId, status);
+  findAllInvoices(@Query() query: WholesaleListQueryDto) {
+    return this.wholesaleService.findAllInvoices(query, query.customerId, query.status);
   }
 
   @Get('invoices/:id')
@@ -156,10 +144,8 @@ export class WholesaleController {
   @Get('receivables')
   @RequirePermission('reports:finance')
   @ApiOperation({ summary: 'Outstanding wholesale receivables' })
-  getReceivables(
-    @Query() pagination: PaginationDto,
-    @Query('customerId') customerId?: string,
-  ) {
-    return this.wholesaleService.getReceivables(pagination, customerId);
+  getReceivables(@Query() query: ReceivablesListQueryDto) {
+    return this.wholesaleService.getReceivables(query, query.customerId);
   }
 }
+

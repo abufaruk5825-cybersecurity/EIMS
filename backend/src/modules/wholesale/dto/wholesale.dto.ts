@@ -2,7 +2,10 @@ import {
   IsString,
   IsOptional,
   IsArray,
+  ArrayMinSize,
+  IsInt,
   IsIn,
+  Min,
   ValidateNested,
   Matches,
   MinLength,
@@ -43,6 +46,11 @@ export class CreateQuotationDto {
   @IsString()
   branchId: string;
 
+  @ApiPropertyOptional({ enum: ['ETB', 'USD'], description: 'Quotation currency' })
+  @IsOptional()
+  @IsIn(['ETB', 'USD'])
+  currency?: 'ETB' | 'USD';
+
   @ApiPropertyOptional({ description: 'ISO date string — quotation expires on this date' })
   @IsOptional()
   @IsDateString()
@@ -50,6 +58,7 @@ export class CreateQuotationDto {
 
   @ApiProperty({ type: [QuotationItemDto] })
   @IsArray()
+  @ArrayMinSize(1)
   @ValidateNested({ each: true })
   @Type(() => QuotationItemDto)
   items: QuotationItemDto[];
@@ -84,6 +93,9 @@ export class UpdateQuotationDto {
 export class ConvertQuotationDto {
   @ApiPropertyOptional({ description: 'Override payment term days for this order' })
   @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
   paymentTermDays?: number;
 
   @ApiPropertyOptional()
@@ -120,6 +132,11 @@ export class RecordWholesalePaymentDto {
   @Matches(DECIMAL, { message: 'amount must be a valid decimal' })
   amount: string;
 
+  @ApiPropertyOptional({ enum: ['ETB', 'USD'], description: 'Must match invoice currency if provided' })
+  @IsOptional()
+  @IsIn(['ETB', 'USD'])
+  currency?: 'ETB' | 'USD';
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
@@ -136,6 +153,7 @@ export class IssueCreditNoteDto {
 
   @ApiProperty({ type: Array })
   @IsArray()
+  @ArrayMinSize(1)
   @ValidateNested({ each: true })
   @Type(() => CreditNoteItemDto)
   items: CreditNoteItemDto[];

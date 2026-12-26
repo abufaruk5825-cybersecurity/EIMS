@@ -6,8 +6,11 @@
 export const ROLE_CATALOG: Record<string, string[]> = {
   ADMIN: ['*'],
   BUSINESS_OWNER: [
+    'branches:read',
     'products:read',
     'products:read-cost',
+    'products:publish',
+    'online-orders:read',
     'customers:read',
     'customers:credit',
     'suppliers:read',
@@ -28,10 +31,16 @@ export const ROLE_CATALOG: Record<string, string[]> = {
     'reports:export',
   ],
   BRANCH_MANAGER: [
+    'branches:read',
     'products:read',
     'products:read-cost',
     'products:edit',
     'products:archive',
+    'products:publish',
+    'online-orders:read',
+    'online-orders:manage',
+    'online-orders:verify-payment',
+    'online-orders:refund',
     'price-lists:read',
     'price-lists:edit',
     'customers:read',
@@ -48,6 +57,8 @@ export const ROLE_CATALOG: Record<string, string[]> = {
     'purchasing:read',
     'purchasing:approve',
     'purchasing:receive',
+    'purchasing:invoice',
+    'purchasing:pay',
     'purchasing:return',
     'sales:create',
     'sales:read',
@@ -73,6 +84,7 @@ export const ROLE_CATALOG: Record<string, string[]> = {
     'reports:export',
   ],
   INVENTORY_CONTROLLER: [
+    'branches:read',
     'products:read',
     'suppliers:read',
     'inventory:read',
@@ -84,6 +96,7 @@ export const ROLE_CATALOG: Record<string, string[]> = {
     'reports:read',
   ],
   PURCHASING_OFFICER: [
+    'branches:read',
     'products:read',
     'products:read-cost',
     'products:create',
@@ -96,19 +109,23 @@ export const ROLE_CATALOG: Record<string, string[]> = {
     'purchasing:read',
     'purchasing:create',
     'purchasing:receive',
+    'purchasing:invoice',
     'purchasing:return',
     'inventory:read',
     'reports:read',
   ],
   CASHIER: [
+    'branches:read',
     'products:read',
     'customers:read',
     'customers:create',
     'inventory:read',
     'sales:create',
     'sales:read',
+    'online-orders:read',
   ],
   WHOLESALE_REP: [
+    'branches:read',
     'products:read',
     'customers:read',
     'customers:create',
@@ -122,6 +139,7 @@ export const ROLE_CATALOG: Record<string, string[]> = {
     'reports:read',
   ],
   TECHNICIAN: [
+    'branches:read',
     'products:read',
     'customers:read',
     'inventory:read',
@@ -131,6 +149,7 @@ export const ROLE_CATALOG: Record<string, string[]> = {
     'repair:status',
   ],
   SERVICE_DESK: [
+    'branches:read',
     'products:read',
     'customers:read',
     'customers:create',
@@ -144,6 +163,7 @@ export const ROLE_CATALOG: Record<string, string[]> = {
     'repair:close',
   ],
   ACCOUNTANT: [
+    'branches:read',
     'products:read',
     'products:read-cost',
     'price-lists:read',
@@ -154,6 +174,7 @@ export const ROLE_CATALOG: Record<string, string[]> = {
     'suppliers:edit',
     'inventory:read',
     'purchasing:read',
+    'purchasing:pay',
     'sales:read',
     'wholesale:read',
     'wholesale:pay',
@@ -163,27 +184,53 @@ export const ROLE_CATALOG: Record<string, string[]> = {
     'reports:read',
     'reports:finance',
     'reports:export',
+    'online-orders:read',
+    'online-orders:verify-payment',
+    'online-orders:refund',
   ],
   AUDITOR: [
+    'branches:read',
     'products:read',
     'customers:read',
     'suppliers:read',
     'inventory:read',
     'purchasing:read',
+    'purchasing:pay',
     'sales:read',
     'wholesale:read',
     'repair:read',
     'reports:read',
     'reports:audit',
+    'online-orders:read',
   ],
   REPORT_VIEWER: ['reports:read'],
 };
 
+/** Admin/system-level permissions granted to ADMIN and assignable to custom roles. */
+const SYSTEM_ONLY_PERMISSIONS = [
+  'users:read',
+  'users:create',
+  'users:edit',
+  'users:assign-roles',
+  'finance:read',
+  'finance:pay',
+  'settings:read',
+  'settings:edit',
+  'branches:read',
+  'branches:create',
+  'branches:edit',
+  'roles:read',
+  'roles:create',
+  'roles:edit',
+  'roles:delete',
+];
+
 /** Every distinct permission string appearing in the catalog (excluding '*'). */
 export const ALL_PERMISSIONS: string[] = [
-  ...new Set(
-    Object.values(ROLE_CATALOG)
+  ...new Set([
+    ...Object.values(ROLE_CATALOG)
       .flat()
       .filter((p) => p !== '*'),
-  ),
+    ...SYSTEM_ONLY_PERMISSIONS,
+  ]),
 ].sort();

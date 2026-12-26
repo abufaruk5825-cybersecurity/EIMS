@@ -4,20 +4,21 @@ import {
   Get,
   Body,
   Req,
+  Res,
   UseGuards,
   HttpCode,
   HttpStatus,
   Version,
+  UnauthorizedException,
 } from '@nestjs/common';
 import {
   ApiTags,
-  ApiOperation,
   ApiBearerAuth,
+  ApiOperation,
   ApiOkResponse,
-  ApiCreatedResponse,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
-import { Request } from 'express';
+import { Request, Response } from 'express';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
 import {
@@ -30,6 +31,39 @@ import { Public } from '../../common/decorators/require-permission.decorator';
 import { UserPayload } from '../../common/types/user-payload.type';
 import { Throttle } from '@nestjs/throttler';
 
+const REFRESH_COOKIE = 'eims_refresh';
+const REFRESH_MAX_AGE = 7 * 24 * 60 * 60;
+
+function readCookie(req: Request, name: string): string | undefined {
+  const header = req.headers.cookie;
+  if (!header) return undefined;
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    if (key === name) {
+      return decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  }
+  return undefined;
+}
+
+function setRefreshCookie(res: Response, token: string): void {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.setHeader(
+    'Set-Cookie',
+    `${REFRESH_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/api/v1/auth; Max-Age=${REFRESH_MAX_AGE}${secure}`,
+  );
+}
+
+function clearRefreshCookie(res: Response): void {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.setHeader(
+    'Set-Cookie',
+    `${REFRESH_COOKIE}=; HttpOnly; SameSite=Lax; Path=/api/v1/auth; Max-Age=0${secure}`,
+  );
+}
+
 @ApiTags('auth')
 @Controller({ path: 'auth', version: '1' })
 export class AuthController {
@@ -39,22 +73,49 @@ export class AuthController {
   @Post('login')
   @Version('1')
   @HttpCode(HttpStatus.OK)
-  @Throttle({ auth: { limit: 10, ttl: 60000 } })
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   @ApiOperation({ summary: 'Log in and receive tokens' })
   @ApiOkResponse({ description: 'Returns access token and user profile' })
   @ApiUnauthorizedResponse({ description: 'Invalid credentials' })
-  async login(@Body() dto: LoginDto, @Req() req: Request) {
-    const ip = (req.headers['x-forwarded-for'] as string) || req.ip;
-    return this.authService.login(dto, ip);
+  async login(
+    @Body() dto: LoginDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.authService.login(dto, req.ip);
+    setRefreshCookie(res, result.refreshToken);
+    // Security: refresh token stays strictly in HttpOnly cookie, never in JSON body
+    const { refreshToken: _refreshToken, ...safeResponse } = result;
+    void _refreshToken;
+    return safeResponse;
   }
 
   @Public()
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
   @ApiOperation({ summary: 'Rotate refresh token and get new access token' })
-  async refresh(@Body() body: { refreshToken: string }, @Req() req: Request) {
-    const ip = (req.headers['x-forwarded-for'] as string) || req.ip;
-    return this.authService.refresh(body.refreshToken, ip);
+  async refresh(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const token = readCookie(req, REFRESH_COOKIE);
+    if (!token || typeof token !== 'string') {
+      clearRefreshCookie(res);
+      throw new UnauthorizedException('Refresh token is required');
+    }
+    try {
+      const result = await this.authService.refresh(token, req.ip);
+      setRefreshCookie(res, result.refreshToken);
+      const { refreshToken: _refreshToken, ...safeResponse } = result;
+      void _refreshToken;
+      return safeResponse;
+    } catch (err) {
+      if (err instanceof UnauthorizedException) {
+        clearRefreshCookie(res);
+      }
+      throw err;
+    }
   }
 
   @UseGuards(JwtAuthGuard)
@@ -63,10 +124,13 @@ export class AuthController {
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Revoke refresh token' })
   async logout(
-    @Body() body: { refreshToken: string },
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
     @CurrentUser() user: UserPayload,
   ) {
-    return this.authService.logout(body.refreshToken, user);
+    const token = readCookie(req, REFRESH_COOKIE) || '';
+    clearRefreshCookie(res);
+    return this.authService.logout(token, user);
   }
 
   @UseGuards(JwtAuthGuard)
@@ -87,15 +151,15 @@ export class AuthController {
     @CurrentUser() user: UserPayload,
     @Req() req: Request,
   ) {
-    const ip = (req.headers['x-forwarded-for'] as string) || req.ip;
-    return this.authService.changePassword(user.sub, dto, ip);
+    return this.authService.changePassword(user.sub, dto, req.ip);
   }
 
   @Public()
   @Post('forgot-password')
   @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   @ApiOperation({ summary: 'Request password reset email' })
-  async forgotPassword(@Body() dto: ForgotPasswordDto) {
+  async forgotPassword(@Body() _dto: ForgotPasswordDto) {
     // Always return 200 to prevent user enumeration
     return { message: 'If that email exists, a reset link has been sent' };
   }

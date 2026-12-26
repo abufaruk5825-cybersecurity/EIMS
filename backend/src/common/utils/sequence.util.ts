@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { Decimal } from '@prisma/client/runtime/library';
+import { randomUUID } from 'crypto';
 
 type TxClient = Omit<
   PrismaClient,
@@ -62,17 +63,19 @@ export async function availableToSellForUpdate(
   variantId: string,
   warehouseId: string,
 ): Promise<Decimal> {
-  const rows = await tx.$queryRaw<
+    const rows = await tx.$queryRaw<
     Array<{
       onHandQty: Decimal;
       reservedQty: Decimal;
       repairResvQty: Decimal;
+      onlineResvQty?: Decimal;
     }>
   >`
     SELECT
       "onHandQty"      AS "onHandQty",
       "reservedQty"    AS "reservedQty",
-      "repairResvQty"  AS "repairResvQty"
+      "repairResvQty"  AS "repairResvQty",
+      "onlineResvQty"  AS "onlineResvQty"
     FROM stock_balances
     WHERE "variantId" = ${variantId}
       AND "warehouseId" = ${warehouseId}
@@ -82,7 +85,8 @@ export async function availableToSellForUpdate(
   if (!rows.length) return new Decimal(0);
   return new Decimal(String(rows[0].onHandQty))
     .minus(String(rows[0].reservedQty))
-    .minus(String(rows[0].repairResvQty));
+    .minus(String(rows[0].repairResvQty))
+    .minus(String(rows[0].onlineResvQty ?? '0'));
 }
 
 /**
@@ -99,16 +103,20 @@ export async function applyStockDelta(
     onHandQty?: number;
     reservedQty?: number;
     repairResvQty?: number;
+    onlineResvQty?: number;
     damagedQty?: number;
+    quarantineQty?: number;
+    inTransitQty?: number;
   },
 ): Promise<void> {
-  // Ensure row exists
+  // Ensure row exists (stock_balances.id has no DB-level default — supply one explicitly)
+  const newId = randomUUID();
   await tx.$executeRaw`
-    INSERT INTO stock_balances ("variantId", "warehouseId",
-      "onHandQty","reservedQty","repairResvQty","damagedQty",
+    INSERT INTO stock_balances ("id", "variantId", "warehouseId",
+      "onHandQty","reservedQty","repairResvQty","onlineResvQty","damagedQty",
       "quarantineQty","inTransitQty","writtenOffQty","updatedAt")
-    VALUES (${variantId}, ${warehouseId},
-      0, 0, 0, 0, 0, 0, 0, NOW())
+    VALUES (${newId}, ${variantId}, ${warehouseId},
+      0, 0, 0, 0, 0, 0, 0, 0, NOW())
     ON CONFLICT ("variantId", "warehouseId") DO NOTHING
   `;
 
@@ -133,10 +141,31 @@ export async function applyStockDelta(
       WHERE "variantId" = ${variantId} AND "warehouseId" = ${warehouseId}
     `;
   }
+  if (deltas.onlineResvQty !== undefined) {
+    await tx.$executeRaw`
+      UPDATE stock_balances
+      SET "onlineResvQty" = "onlineResvQty" + ${deltas.onlineResvQty}, "updatedAt" = NOW()
+      WHERE "variantId" = ${variantId} AND "warehouseId" = ${warehouseId}
+    `;
+  }
   if (deltas.damagedQty !== undefined) {
     await tx.$executeRaw`
       UPDATE stock_balances
       SET "damagedQty" = "damagedQty" + ${deltas.damagedQty}, "updatedAt" = NOW()
+      WHERE "variantId" = ${variantId} AND "warehouseId" = ${warehouseId}
+    `;
+  }
+  if (deltas.quarantineQty !== undefined) {
+    await tx.$executeRaw`
+      UPDATE stock_balances
+      SET "quarantineQty" = "quarantineQty" + ${deltas.quarantineQty}, "updatedAt" = NOW()
+      WHERE "variantId" = ${variantId} AND "warehouseId" = ${warehouseId}
+    `;
+  }
+  if (deltas.inTransitQty !== undefined) {
+    await tx.$executeRaw`
+      UPDATE stock_balances
+      SET "inTransitQty" = "inTransitQty" + ${deltas.inTransitQty}, "updatedAt" = NOW()
       WHERE "variantId" = ${variantId} AND "warehouseId" = ${warehouseId}
     `;
   }

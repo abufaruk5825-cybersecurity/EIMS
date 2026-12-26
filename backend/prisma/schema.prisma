@@ -158,18 +158,20 @@ model Branch {
   purchaseOrders      PurchaseOrder[]
   quotations          Quotation[]
   salesOrders         SalesOrder[]
+  onlineOrders        OnlineOrder[]
 
   @@map("branches")
 }
 
 model Warehouse {
-  id        String   @id @default(cuid())
-  branchId  String
-  name      String
-  isDefault Boolean  @default(false)
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id                  String   @id @default(cuid())
+  branchId            String
+  name                String
+  isDefault           Boolean  @default(false)
+  isOnlineFulfillment Boolean  @default(false)
+  isActive            Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
 
   branch          Branch                 @relation(fields: [branchId], references: [id])
   stockBalances   StockBalance[]
@@ -179,6 +181,7 @@ model Warehouse {
   transferFrom    StockTransfer[]        @relation("TransferFrom")
   transferTo      StockTransfer[]        @relation("TransferTo")
   purchaseReceipts PurchaseReceipt[]
+  onlineOrders    OnlineOrder[]
 
   @@map("warehouses")
 }
@@ -221,9 +224,18 @@ model Product {
   name             String
   model            String?
   description      String?
-  warrantyDays     Int?     // manufacturer warranty days
-  isSerialTracked  Boolean  @default(false) // pending OD-002
-  isActive         Boolean  @default(true)
+  warrantyDays     Int?      // manufacturer warranty days
+  isSerialTracked  Boolean   @default(false) // pending OD-002
+  imageUrl         String?
+  isPublished      Boolean   @default(false) // NEVER auto-publish existing products
+  publishedAt      DateTime?
+  slug             String?   @unique
+  shortDescription String?
+  specifications   Json?
+  seoTitle         String?
+  seoDescription   String?
+  featuredOrder    Int?
+  isActive         Boolean   @default(true)
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
@@ -234,6 +246,11 @@ model Product {
   @@map("products")
 }
 
+enum CurrencyCode {
+  ETB
+  USD
+}
+
 model ProductVariant {
   id               String   @id @default(cuid())
   productId        String
@@ -242,9 +259,15 @@ model ProductVariant {
   retailPrice      Decimal  @db.Decimal(19, 4)
   wholesalePrice   Decimal  @db.Decimal(19, 4)
   costPrice        Decimal  @db.Decimal(19, 4)
+  priceCurrency    CurrencyCode?
+  costCurrency     CurrencyCode?
+  onlineCurrency   CurrencyCode @default(ETB)
   reorderPoint     Int      @default(5)
   unitOfMeasure    String   @default("Each")
   imageUrl         String?
+  isPublishedOnline Boolean @default(false) // opt-in per variant; effective only when parent Product.isPublished = true
+  onlinePrice      Decimal? @db.Decimal(19, 4) // optional online override (ETB only)
+  weightGrams      Int?
   isActive         Boolean  @default(true)
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
@@ -258,7 +281,10 @@ model ProductVariant {
   repairJobParts RepairJobPart[]
   poItems        PurchaseOrderItem[]
   serialUnits    SerialUnit[]
+  onlineCartItems OnlineCartItem[]
+  onlineOrderItems OnlineOrderItem[]
 
+  @@index([priceCurrency])
   @@map("product_variants")
 }
 
@@ -316,18 +342,38 @@ model Customer {
   taxNumber       String?      // VAT/TIN — pending OD-001
   priceTier       PriceTier    @default(RETAIL)
   creditLimit     Decimal      @db.Decimal(19, 4) @default(0) // pending OD-004
+  creditCurrency  CurrencyCode?
   paymentTermDays Int          @default(0)
   isWalkIn        Boolean      @default(false) // system walk-in record
   isActive        Boolean      @default(true)
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @updatedAt
 
-  sales       Sale[]
-  quotations  Quotation[]
-  salesOrders SalesOrder[]
-  repairJobs  RepairJob[]
+  sales        Sale[]
+  quotations   Quotation[]
+  salesOrders  SalesOrder[]
+  repairJobs   RepairJob[]
+  account      CustomerAccount?
+  onlineOrders OnlineOrder[]
+  creditLimits CustomerCreditLimit[]
 
   @@map("customers")
+}
+
+model CustomerCreditLimit {
+  id              String       @id @default(cuid())
+  customerId      String
+  currency        CurrencyCode
+  creditLimit     Decimal      @db.Decimal(19, 4) @default(0)
+  paymentTermDays Int          @default(0)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@unique([customerId, currency])
+  @@index([customerId])
+  @@map("customer_credit_limits")
 }
 
 enum CustomerType {
@@ -374,6 +420,7 @@ model StockBalance {
   onHandQty       Decimal  @db.Decimal(19, 4) @default(0)
   reservedQty     Decimal  @db.Decimal(19, 4) @default(0)   // wholesale orders
   repairResvQty   Decimal  @db.Decimal(19, 4) @default(0)   // repair reservations
+  onlineResvQty   Decimal  @db.Decimal(19, 4) @default(0)   // online store reservations
   damagedQty      Decimal  @db.Decimal(19, 4) @default(0)
   quarantineQty   Decimal  @db.Decimal(19, 4) @default(0)
   inTransitQty    Decimal  @db.Decimal(19, 4) @default(0)
@@ -432,12 +479,18 @@ enum StockMovementType {
   COUNT_ADJUSTMENT
   WRITE_OFF
   DAMAGE_RECLASSIFY
+  ONLINE_RESERVATION
+  ONLINE_RESERVATION_RELEASE
+  ONLINE_SALE
+  ONLINE_RETURN
+  ONLINE_RETURN_DAMAGED
 }
 
 enum StockState {
   ON_HAND
   RESERVED
   RESERVED_FOR_REPAIR
+  RESERVED_FOR_ONLINE
   IN_TRANSIT
   DAMAGED
   QUARANTINE
@@ -533,6 +586,7 @@ model PurchaseOrder {
   branchId       String
   status         PurchaseOrderStatus @default(DRAFT)
   poNumber       String            @unique
+  currency       CurrencyCode?
   expectedDate   DateTime?
   createdById    String
   approvedById   String?
@@ -546,6 +600,7 @@ model PurchaseOrder {
   receipts  PurchaseReceipt[]
   supplierInvoices SupplierInvoice[]
 
+  @@index([currency, createdAt])
   @@map("purchase_orders")
 }
 
@@ -595,6 +650,7 @@ model PurchaseReceiptItem {
   acceptedQty    Decimal      @db.Decimal(19, 4)
   damagedQty     Decimal      @db.Decimal(19, 4) @default(0)
   unitCost       Decimal      @db.Decimal(19, 4)
+  costCurrency   CurrencyCode?
   movementId     String?      // FK to stock_movement created
 
   receipt PurchaseReceipt @relation(fields: [receiptId], references: [id])
@@ -608,6 +664,7 @@ model SupplierInvoice {
   poId             String?
   invoiceRef       String   // supplier's invoice number
   amount           Decimal  @db.Decimal(19, 4)
+  currency         CurrencyCode?
   dueDate          DateTime?
   paidAmount       Decimal  @db.Decimal(19, 4) @default(0)
   status           SupplierInvoiceStatus @default(UNPAID)
@@ -630,6 +687,7 @@ model SupplierPayment {
   id         String   @id @default(cuid())
   invoiceId  String
   amount     Decimal  @db.Decimal(19, 4)
+  currency   CurrencyCode?
   method     String
   reference  String?
   paidAt     DateTime @default(now())
@@ -641,17 +699,40 @@ model SupplierPayment {
 }
 
 model SupplierReturn {
-  id          String   @id @default(cuid())
-  supplierId  String
-  poId        String?
-  status      String   @default("PENDING")
-  reason      String
-  createdById String
-  createdAt   DateTime @default(now())
+  id           String        @id @default(cuid())
+  supplierId   String
+  poId         String?
+  warehouseId  String?
+  currency     CurrencyCode?
+  totalAmount  Decimal?      @db.Decimal(19, 4)
+  status       String        @default("PENDING")
+  reason       String
+  createdById  String
+  approvedById String?
+  approvedAt   DateTime?
+  createdAt    DateTime      @default(now())
 
-  supplier Supplier @relation(fields: [supplierId], references: [id])
+  supplier Supplier             @relation(fields: [supplierId], references: [id])
+  items    SupplierReturnItem[]
 
+  @@index([currency, createdAt])
   @@map("supplier_returns")
+}
+
+model SupplierReturnItem {
+  id               String        @id @default(cuid())
+  returnId         String
+  variantId        String
+  quantity         Decimal       @db.Decimal(19, 4)
+  unitCostSnapshot Decimal       @db.Decimal(19, 4)
+  costCurrency     CurrencyCode?
+  fromState        String        @default("ON_HAND") // ON_HAND | DAMAGED
+  movementId       String?
+
+  supplierReturn SupplierReturn @relation(fields: [returnId], references: [id], onDelete: Cascade)
+
+  @@index([returnId])
+  @@map("supplier_return_items")
 }
 
 // ═══════════════════════════════════════════════════
@@ -665,6 +746,7 @@ model Sale {
   cashierId     String
   status        SaleStatus @default(COMPLETED)
   receiptNumber String     @unique
+  currency      CurrencyCode?
   subtotal      Decimal    @db.Decimal(19, 4)
   discountTotal Decimal    @db.Decimal(19, 4) @default(0)
   taxTotal      Decimal    @db.Decimal(19, 4) @default(0)
@@ -685,6 +767,7 @@ model Sale {
   @@index([branchId])
   @@index([customerId])
   @@index([completedAt])
+  @@index([currency, completedAt])
   @@map("sales")
 }
 
@@ -702,6 +785,8 @@ model SaleItem {
   skuSnapshot          String
   quantity             Decimal @db.Decimal(19, 4)
   unitPriceSnapshot    Decimal @db.Decimal(19, 4)
+  unitCostSnapshot     Decimal? @db.Decimal(19, 4) // immutable historical cost snapshot at sale time
+  costCurrency         CurrencyCode?
   discountPct          Decimal @db.Decimal(5, 2)  @default(0)
   taxPct               Decimal @db.Decimal(5, 2)  @default(0)
   lineTotal            Decimal @db.Decimal(19, 4)
@@ -718,6 +803,7 @@ model SalePayment {
   saleId    String
   method    PaymentMethod
   amount    Decimal       @db.Decimal(19, 4)
+  currency  CurrencyCode?
   reference String?
   paidAt    DateTime      @default(now())
 
@@ -735,6 +821,7 @@ model SaleReturn {
   reason        String
   refundMethod  String?
   refundAmount  Decimal      @db.Decimal(19, 4)
+  currency      CurrencyCode?
   notes         String?
   createdAt     DateTime     @default(now())
 
@@ -790,6 +877,7 @@ model Quotation {
   createdById   String
   status        QuotationStatus @default(DRAFT)
   quotationRef  String          @unique
+  currency      CurrencyCode?
   validUntil    DateTime?
   notes         String?
   subtotal      Decimal         @db.Decimal(19, 4)
@@ -839,6 +927,7 @@ model SalesOrder {
   createdById   String
   status        SalesOrderStatus @default(CONFIRMED)
   orderRef      String          @unique
+  currency      CurrencyCode?
   paymentTermDays Int           @default(0)
   notes         String?
   subtotal      Decimal         @db.Decimal(19, 4)
@@ -887,6 +976,7 @@ model WholesaleInvoice {
   orderId         String
   customerId      String?
   invoiceNumber   String                @unique
+  currency        CurrencyCode?
   status          WholesaleInvoiceStatus @default(ISSUED)
   dueDate         DateTime?
   subtotal        Decimal               @db.Decimal(19, 4)
@@ -902,6 +992,7 @@ model WholesaleInvoice {
   payments WholesalePayment[]
   creditNotes CreditNote[]
 
+  @@index([currency, issuedAt])
   @@map("wholesale_invoices")
 }
 
@@ -921,6 +1012,8 @@ model WholesaleInvoiceItem {
   skuSnapshot          String
   quantity             Decimal @db.Decimal(19, 4)
   unitPriceSnapshot    Decimal @db.Decimal(19, 4)
+  unitCostSnapshot     Decimal? @db.Decimal(19, 4) // immutable historical cost snapshot at invoice time
+  costCurrency         CurrencyCode?
   discountPct          Decimal @db.Decimal(5, 2) @default(0)
   taxPct               Decimal @db.Decimal(5, 2) @default(0)
   lineTotal            Decimal @db.Decimal(19, 4)
@@ -935,6 +1028,7 @@ model WholesalePayment {
   invoiceId   String
   method      PaymentMethod
   amount      Decimal       @db.Decimal(19, 4)
+  currency    CurrencyCode?
   reference   String?
   paidAt      DateTime      @default(now())
   recordedById String
@@ -950,6 +1044,7 @@ model CreditNote {
   creditNoteRef String   @unique
   reason        String
   amount        Decimal  @db.Decimal(19, 4)
+  currency      CurrencyCode?
   issuedAt      DateTime @default(now())
   issuedById    String
 
@@ -995,6 +1090,7 @@ model RepairJob {
   conditionNotes   Json?           // { screen, body, buttons, accessories }
   diagnosisNotes   String?
   technicianNotes  String?
+  currency         CurrencyCode?
   labourCharge     Decimal         @db.Decimal(19, 4) @default(0)
   estimatedTotal   Decimal         @db.Decimal(19, 4) @default(0)
   warrantyExpiresAt DateTime?
@@ -1037,6 +1133,7 @@ model RepairJobPart {
   movementType     RepairPartMovement
   quantity         Decimal         @db.Decimal(19, 4)
   unitCostSnapshot Decimal         @db.Decimal(19, 4)
+  unitCostCurrency CurrencyCode?
   stockMovementId  String?
   notes            String?
   recordedAt       DateTime        @default(now())
@@ -1058,6 +1155,7 @@ model RepairInvoice {
   id            String              @id @default(cuid())
   repairJobId   String
   invoiceNumber String              @unique
+  currency      CurrencyCode?
   status        RepairInvoiceStatus @default(ISSUED)
   partsTotal    Decimal             @db.Decimal(19, 4)
   labourCharge  Decimal             @db.Decimal(19, 4)
@@ -1069,6 +1167,7 @@ model RepairInvoice {
   repairJob RepairJob      @relation(fields: [repairJobId], references: [id])
   payments  RepairPayment[]
 
+  @@index([currency, issuedAt])
   @@map("repair_invoices")
 }
 
@@ -1084,6 +1183,7 @@ model RepairPayment {
   invoiceId   String
   method      PaymentMethod
   amount      Decimal       @db.Decimal(19, 4)
+  currency    CurrencyCode?
   reference   String?
   paidAt      DateTime      @default(now())
   recordedById String
@@ -1118,4 +1218,253 @@ model Setting {
   updatedById String?
 
   @@map("settings")
+}
+
+// ═══════════════════════════════════════════════════
+// GROUP I — ONLINE STORE (CUSTOMER-FACING E-COMMERCE)
+// ═══════════════════════════════════════════════════
+
+model CustomerAccount {
+  id               String    @id @default(cuid())
+  customerId       String    @unique
+  email            String    @unique
+  phone            String?   @unique
+  passwordHash     String
+  isActive         Boolean   @default(true)
+  isEmailVerified  Boolean   @default(false)
+  failedLoginCount Int       @default(0)
+  lockedUntil      DateTime?
+  lastLoginAt      DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  customer      Customer               @relation(fields: [customerId], references: [id])
+  refreshTokens CustomerRefreshToken[]
+  addresses     CustomerAddress[]
+  cart          OnlineCart?
+  orders        OnlineOrder[]
+
+  @@map("customer_accounts")
+}
+
+model CustomerRefreshToken {
+  id                String    @id @default(cuid())
+  customerAccountId String
+  token             String    @unique
+  expiresAt         DateTime
+  revokedAt         DateTime?
+  createdAt         DateTime  @default(now())
+  ipAddress         String?
+
+  account CustomerAccount @relation(fields: [customerAccountId], references: [id], onDelete: Cascade)
+
+  @@map("customer_refresh_tokens")
+}
+
+model CustomerAddress {
+  id                String   @id @default(cuid())
+  customerAccountId String
+  label             String?
+  recipientName     String
+  phone             String
+  region            String
+  city              String
+  subCity           String?
+  streetAddress     String
+  notes             String?
+  isDefault         Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  account CustomerAccount @relation(fields: [customerAccountId], references: [id], onDelete: Cascade)
+
+  @@map("customer_addresses")
+}
+
+model OnlineCart {
+  id                String   @id @default(cuid())
+  customerAccountId String?  @unique
+  guestTokenHash    String?  @unique
+  expiresAt         DateTime
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  account CustomerAccount? @relation(fields: [customerAccountId], references: [id], onDelete: Cascade)
+  items   OnlineCartItem[]
+
+  @@map("online_carts")
+}
+
+model OnlineCartItem {
+  id        String   @id @default(cuid())
+  cartId    String
+  variantId String
+  quantity  Decimal  @db.Decimal(19, 4)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  cart    OnlineCart     @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  variant ProductVariant @relation(fields: [variantId], references: [id])
+
+  @@unique([cartId, variantId])
+  @@map("online_cart_items")
+}
+
+model OnlineOrder {
+  id                      String               @id @default(cuid())
+  orderNumber             String               @unique
+  trackingCode            String               @unique
+  customerId              String
+  customerAccountId       String?
+  branchId                String
+  warehouseId             String
+  idempotencyKey          String               @unique
+  status                  OnlineOrderStatus    @default(PENDING_CONFIRMATION)
+  paymentStatus           OnlinePaymentStatus  @default(UNPAID)
+  paymentMethod           OnlinePaymentMethod
+  deliveryMethod          OnlineDeliveryMethod @default(DELIVERY)
+  shippingAddressSnapshot Json?
+  subtotal                Decimal              @db.Decimal(19, 4)
+  discountTotal           Decimal              @db.Decimal(19, 4) @default(0)
+  shippingFee             Decimal              @db.Decimal(19, 4) @default(0)
+  taxTotal                Decimal              @db.Decimal(19, 4) @default(0)
+  total                   Decimal              @db.Decimal(19, 4)
+  currency                String               @default("ETB")
+  reservationExpiresAt    DateTime?
+  stockDeductedAt         DateTime?
+  customerNotes           String?
+  internalNotes           String?
+  createdAt               DateTime             @default(now())
+  updatedAt               DateTime             @updatedAt
+
+  customer      Customer                   @relation(fields: [customerId], references: [id])
+  account       CustomerAccount?           @relation(fields: [customerAccountId], references: [id])
+  branch        Branch                     @relation(fields: [branchId], references: [id])
+  warehouse     Warehouse                  @relation(fields: [warehouseId], references: [id])
+  items         OnlineOrderItem[]
+  statusHistory OnlineOrderStatusHistory[]
+  payments      OnlinePayment[]
+  refunds       OnlineRefund[]
+
+  @@index([status, paymentStatus])
+  @@index([customerAccountId, createdAt])
+  @@index([reservationExpiresAt])
+  @@map("online_orders")
+}
+
+model OnlineOrderItem {
+  id                  String  @id @default(cuid())
+  orderId             String
+  variantId           String
+  productNameSnapshot String
+  skuSnapshot         String
+  attributesSnapshot  Json?
+  imageUrlSnapshot    String?
+  quantity            Decimal @db.Decimal(19, 4)
+  unitPriceSnapshot   Decimal @db.Decimal(19, 4)
+  lineTotal           Decimal @db.Decimal(19, 4)
+
+  order   OnlineOrder    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  variant ProductVariant @relation(fields: [variantId], references: [id])
+
+  @@map("online_order_items")
+}
+
+model OnlineOrderStatusHistory {
+  id         String             @id @default(cuid())
+  orderId    String
+  fromStatus OnlineOrderStatus?
+  toStatus   OnlineOrderStatus
+  note       String?
+  actorType  String             // CUSTOMER | STAFF | SYSTEM
+  actorId    String?
+  createdAt  DateTime           @default(now())
+
+  order OnlineOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+  @@map("online_order_status_history")
+}
+
+model OnlinePayment {
+  id                  String              @id @default(cuid())
+  orderId             String
+  provider            OnlinePaymentMethod
+  providerTxRef       String              @unique
+  providerEventId     String?             @unique
+  status              OnlinePaymentStatus @default(UNPAID)
+  amount              Decimal             @db.Decimal(19, 4)
+  currency            String              @default("ETB")
+  bankReceiptPath     String?
+  verifiedById        String?
+  verifiedAt          DateTime?
+  rawPayloadSanitized Json?
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  order   OnlineOrder    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  refunds OnlineRefund[]
+
+  @@index([orderId])
+  @@map("online_payments")
+}
+
+model OnlineRefund {
+  id                String             @id @default(cuid())
+  orderId           String
+  paymentId         String?
+  amount            Decimal            @db.Decimal(19, 4)
+  currency          String             @default("ETB")
+  reason            String
+  status            OnlineRefundStatus @default(PENDING)
+  providerRefundRef String?
+  processedById     String?
+  processedAt       DateTime?
+  createdAt         DateTime           @default(now())
+
+  order   OnlineOrder    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  payment OnlinePayment? @relation(fields: [paymentId], references: [id])
+
+  @@map("online_refunds")
+}
+
+enum OnlineOrderStatus {
+  PENDING_PAYMENT
+  PENDING_CONFIRMATION
+  CONFIRMED
+  PROCESSING
+  READY_FOR_PICKUP
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+  REFUNDED
+}
+
+enum OnlinePaymentStatus {
+  UNPAID
+  AWAITING_VERIFICATION
+  PARTIALLY_PAID
+  PAID
+  FAILED
+  REFUND_PENDING
+  REFUNDED
+}
+
+enum OnlinePaymentMethod {
+  CHAPA
+  TELEBIRR
+  BANK_TRANSFER
+  CASH_ON_DELIVERY
+}
+
+enum OnlineDeliveryMethod {
+  DELIVERY
+  STORE_PICKUP
+}
+
+enum OnlineRefundStatus {
+  PENDING
+  APPROVED
+  PROCESSED
+  FAILED
 }

@@ -1,7 +1,6 @@
 import {
   IsString,
   IsOptional,
-  IsIn,
   IsNumber,
   IsArray,
   ValidateNested,
@@ -114,3 +113,4 @@ export class StockMovementFilterDto {
   @Min(1)
   limit?: number;
 }
+

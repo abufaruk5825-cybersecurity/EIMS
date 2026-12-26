@@ -2,12 +2,12 @@ import {
   IsString,
   IsOptional,
   IsArray,
+  ArrayMinSize,
   IsIn,
   ValidateNested,
   Matches,
   MinLength,
   MaxLength,
-  IsBoolean,
   IsDateString,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -54,6 +54,11 @@ export class CreateRepairJobDto {
   @ApiProperty()
   @IsString()
   branchId: string;
+
+  @ApiPropertyOptional({ enum: ['ETB', 'USD'], description: 'Repair job billing currency' })
+  @IsOptional()
+  @IsIn(['ETB', 'USD'])
+  currency?: 'ETB' | 'USD';
 
   @ApiProperty({ example: 'Samsung' })
   @IsString()
@@ -205,6 +210,7 @@ export class RepairPartDto {
 export class ReservePartsDto {
   @ApiProperty({ type: [RepairPartDto] })
   @IsArray()
+  @ArrayMinSize(1)
   @ValidateNested({ each: true })
   @Type(() => RepairPartDto)
   parts: RepairPartDto[];
@@ -217,6 +223,7 @@ export class ReservePartsDto {
 export class ConsumePartsDto {
   @ApiProperty({ type: [RepairPartDto] })
   @IsArray()
+  @ArrayMinSize(1)
   @ValidateNested({ each: true })
   @Type(() => RepairPartDto)
   parts: RepairPartDto[];
@@ -276,6 +283,11 @@ export class RecordRepairPaymentDto {
   @Matches(DECIMAL, { message: 'amount must be a valid decimal' })
   amount: string;
 
+  @ApiPropertyOptional({ enum: ['ETB', 'USD'], description: 'Must match invoice currency if provided' })
+  @IsOptional()
+  @IsIn(['ETB', 'USD'])
+  currency?: 'ETB' | 'USD';
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
@@ -295,3 +307,4 @@ export class CloseJobDto {
   @MaxLength(500)
   technicianNotes?: string;
 }
+
