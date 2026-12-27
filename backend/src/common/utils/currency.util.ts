@@ -1,5 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
-import { Decimal } from '@prisma/client/runtime/library';
+import { Prisma } from '../../generated/prisma/client';
+type Decimal = Prisma.Decimal;
+const Decimal = Prisma.Decimal;
 
 export const ALLOWED_CURRENCIES = ['ETB', 'USD'] as const;
 export type SupportedCurrency = (typeof ALLOWED_CURRENCIES)[number];

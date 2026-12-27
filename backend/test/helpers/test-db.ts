@@ -1,4 +1,5 @@
-import { PrismaClient } from '@prisma/client';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { PrismaClient } from '../../src/generated/prisma/client';
 
 const ALLOWED_PROTOCOLS = new Set(['postgresql:', 'postgres:']);
 const ALLOWED_LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
@@ -101,11 +102,8 @@ export function assertSafeTestDatabaseUrl(url = process.env.DATABASE_URL): strin
  */
 export function createTestPrismaClient(url = process.env.DATABASE_URL): PrismaClient {
   assertSafeTestDatabaseUrl(url);
-  return new PrismaClient({
-    datasources: {
-      db: { url: url!.trim() },
-    },
-  });
+  const adapter = new PrismaPg({ connectionString: url!.trim() }, { schema: 'public' });
+  return new PrismaClient({ adapter });
 }
 
 /**

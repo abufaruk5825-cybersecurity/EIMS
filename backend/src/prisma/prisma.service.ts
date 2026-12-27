@@ -1,5 +1,7 @@
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
-import { PrismaClient } from '@prisma/client';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { Pool } from 'pg';
+import { PrismaClient } from '../generated/prisma/client';
 
 @Injectable()
 export class PrismaService
@@ -10,7 +12,13 @@ export class PrismaService
 
   constructor() {
     const isProduction = process.env.NODE_ENV === 'production';
+    const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+    const adapter = new PrismaPg(pool, {
+      schema: 'public',
+      disposeExternalPool: true,
+    });
     super({
+      adapter,
       log: isProduction
         ? [
             { emit: 'stdout', level: 'warn' },

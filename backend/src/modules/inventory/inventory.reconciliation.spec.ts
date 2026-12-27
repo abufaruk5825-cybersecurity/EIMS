@@ -3,7 +3,9 @@
  * Verifies that the available-to-sell formula is correct across all three
  * operations and that every stock movement type is accounted for.
  */
-import { Decimal } from '@prisma/client/runtime/library';
+import { Prisma } from '../../generated/prisma/client';
+type Decimal = Prisma.Decimal;
+const Decimal = Prisma.Decimal;
 
 /** Mirrors the formula used in inventory.service.ts */
 function availableToSell(onHand: string, reserved: string, repairResv: string): Decimal {

@@ -9,8 +9,9 @@
  *   $env:DATABASE_URL="postgresql://eims_app:<PW>@localhost:5432/eims_acceptance_test"
  *   npm run test:e2e
  */
-import { PrismaClient } from '@prisma/client';
-import { Decimal } from '@prisma/client/runtime/library';
+import { Prisma, PrismaClient } from '../src/generated/prisma/client';
+type Decimal = Prisma.Decimal;
+const Decimal = Prisma.Decimal;
 import { AuditService } from '../src/audit/audit.service';
 import { InventoryService } from '../src/modules/inventory/inventory.service';
 import { PurchasingService } from '../src/modules/purchasing/purchasing.service';

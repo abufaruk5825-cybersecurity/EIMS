@@ -10,9 +10,11 @@
  * Labelled "estimate" in all responses until OD-005 costing method is confirmed.
  */
 import { ForbiddenException, Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
-import { Decimal } from '@prisma/client/runtime/library';
+import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+
+type Decimal = Prisma.Decimal;
+const Decimal = Prisma.Decimal;
 import { buildMeta } from '../../common/dto/pagination.dto';
 import { UserPayload } from '../../common/types/user-payload.type';
 import { sumByCurrency } from '../../common/utils/currency.util';

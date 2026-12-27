@@ -58,6 +58,6 @@ export default [
   },
   // Ignore build outputs
   {
-    ignores: ['dist/**', 'node_modules/**', 'coverage/**'],
+    ignores: ['dist/**', 'node_modules/**', 'coverage/**', 'src/generated/**'],
   },
 ];

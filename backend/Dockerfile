@@ -1,18 +1,18 @@
 # syntax=docker/dockerfile:1
 FROM node:22-alpine AS builder
 WORKDIR /app
-COPY package*.json ./
+COPY package*.json prisma.config.ts ./
 COPY prisma ./prisma
 RUN npm ci
 COPY tsconfig*.json nest-cli.json ./
 COPY src ./src
-RUN npx prisma generate && npm run build && npm prune --omit=dev
+RUN DATABASE_URL="postgresql://build:build@127.0.0.1:5432/build" npx prisma generate && npm run build && npm prune --omit=dev
 
 FROM node:22-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 RUN addgroup -S eims && adduser -S eims -G eims
-COPY --from=builder /app/package*.json ./
+COPY --from=builder /app/package*.json /app/prisma.config.ts ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/prisma ./prisma
