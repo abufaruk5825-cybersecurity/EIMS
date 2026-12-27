@@ -1,9 +1,15 @@
 # EIMS — Pre-Deployment Verification Report
 
-**Date:** 2026-12-26  
+**Date:** 2026-12-26 *(updated 2026-12-27 with verified M9/CI/Git tracking & M10 Batch 1 status)*
 **Project Root:** `C:\Users\seyna\EIMS`  
-**Overall Release 1 Decision:** **NOT APPROVED FOR PRODUCTION DEPLOYMENT** *(remaining external gates listed below)*  
+**Overall Release 1 Decision:** **NOT APPROVED FOR PRODUCTION DEPLOYMENT** *(M10-04 dependency advisories and infrastructure/UAT gates remain open)*
 **Online Store Status:** **DISABLED & UNPUBLISHED** (separate activation approval required)
+
+> **2026-12-27 Status Update (preserving the 2026-12-26 snapshot below):**
+> - **Git & migrations:** All `6/6` Prisma migration SQL files plus `migration_lock.toml` are now tracked in Git (commit `cbc7ffe5895d8feba270d54d61a9bed9ae98a4b6`, pushed to `origin/main`).
+> - **M9 E2E Testing (`COMPLETE` — `10/10 = 100%`):** Local live execution on `eims_acceptance_test` passed **`18/18` baseline + `4/4` desktop workflows + `4/4` mobile workflows = `26/26` Playwright tests** and **`14/14` PostgreSQL acceptance checks**. Remote GitHub Actions run [`52024036366`](https://github.com/abufaruk5825-cybersecurity/EIMS/actions/runs/52024036366) succeeded across all `4` jobs (`frontend`, `backend`, `playwright-e2e`, `docker-build`).
+> - **M10 Batch 1 hardening applied (`2026-12-27`):** `docker-compose.prod.example.yml` (PG18 `/var/lib/postgresql` volume, `internal` network, `no-new-privileges`, `cap_drop`, resource limits, `migrate` profile), `frontend/nginx.conf` (`/assets/` security header inheritance, HTTP-only no HSTS), `frontend/nginx.tls.example.conf` (separate TLS template with HSTS), backend prod logging (`debug`/Prisma query events disabled in prod, `LoggingInterceptor` error-path logging + unit tests), and `backend/scripts/verify-restore-drill.ps1` (read-only per-table identity & row-count comparison via `-SourceDb`).
+> - **M10 remains INCOMPLETE:** Live online `npm audit --omit=dev` (`2026-12-27`) **failed** (`M10-04` blocker: backend `4 high`, frontend `2 high, 1 moderate`), and live Docker/TLS/backup/monitoring/UAT validations remain pending.
 
 ---
 
@@ -52,24 +58,24 @@
   4. `20261226010500_add_multi_currency_support` (**pending**)
   5. `20261226020000_complete_multi_currency_accounting` (**pending**)
   6. `20261226030000_add_supplier_return_items` (**pending**)
-- **Git tracking blocker:** `git ls-files 'backend/prisma/migrations'` returned empty (`0/6` migrations tracked in Git yet). No commits or pushes have been made without authorization.
+- **Git tracking (updated 2026-12-27):** `git ls-files 'backend/prisma/migrations'` confirms all **`6/6` migration SQL files + `migration_lock.toml` are tracked in Git** (commit `cbc7ffe`).
 - **`.env` hygiene:** `git ls-files '*.env' '*/*.env'` returned empty (zero secrets committed).
 
 ---
 
 ## 3. Open Blockers & Pending Decisions (Must Resolve Before Production Go-Live)
 
-1. **Git commits & CI execution (M10):** Review, commit, and push all M1–M10 source changes and all 6 Prisma migrations so `.github/workflows/ci.yml` can execute.
+1. **Git commits & CI execution (M10):** *Resolved for Release 1 baseline (`2026-12-27`):* `228` files (including all `6` Prisma migrations and `migration_lock.toml`) committed as `cbc7ffe` and pushed to `origin/main`; GitHub Actions run `52024036366` passed all `4` jobs. *(Note: M10 Batch 1 changes are local/uncommitted pending review.)*
 2. **M1 (`eims_dev`):** Explicitly approve applying the 4 pending migrations to `eims_dev` (backup verified at `backups/eims_dev_pre_phase_b.dump`).
 3. **M5 (Repair Refunds):** Business decision pending (include formal repair refunds in Release 1 or formally defer).
 4. **M6 (Dynamic Tax Engine / OD-001):** Ethiopian tax policy decision pending (rates, inclusive/exclusive mode, exemptions, rounding, receipt TIN/FS requirements).
-5. **M9 (Playwright E2E Execution):** Approve installing `@playwright/test` in `frontend/`, run `backend/test/helpers/seed-e2e-users.ts` against `eims_acceptance_test`, and execute `npm run test:e2e` across desktop and mobile Chrome.
-6. **M10 Infrastructure & Security Checks:**
-   - Run Docker image builds (`docker build`) on a host with Docker installed (`docker` CLI is not installed on this workstation).
-   - Run online `npm audit --omit=dev --audit-level=high` on both `backend/` and `frontend/` (sandbox has no outbound network).
-   - Terminate HTTPS/TLS in front of `frontend:80` (Caddy / Nginx TLS / cloud LB) and uncomment HSTS in `frontend/nginx.conf`.
-   - Configure centralized logging/monitoring/alerting and schedule automated daily backups (`backend/scripts/backup-eims-prod.ps1`) + monthly restore drills (`backend/scripts/verify-restore-drill.ps1`).
-7. **Formal UAT & Deployment Sign-Off:** Obtain written business acceptance before any production deployment. Keep Online Store disabled until separate Chapa & ETB-pricing activation sign-off.
+5. **M9 (Playwright E2E Execution):** *Resolved (`2026-12-27` — `10/10 = 100%` COMPLETE):* Local live run on `eims_acceptance_test` passed `18/18` baseline, `4/4` desktop, `4/4` mobile (`26/26` total), and `14/14` PostgreSQL acceptance checks. Remote GitHub Actions run `52024036366` passed all `4` jobs.
+6. **M10 Infrastructure & Security Checks (updated 2026-12-27):**
+   - **M10-04 blocker:** Online `npm audit --omit=dev` failed (`2026-12-27`): backend `4 high`, frontend `2 high, 1 moderate`. Production deployment remains blocked until remediated and CI audits are restored to blocking mode.
+   - Run full Compose runtime validation on a Docker-enabled staging host (`docker` and `nginx` are not installed locally; image builds passed in CI `docker-build`).
+   - Provision real domain, DNS, and TLS certificates using `frontend/nginx.tls.example.conf` (or Caddy/Traefik/ALB) with HSTS enabled strictly on HTTPS.
+   - Configure centralized logging/monitoring/alerting, off-host encrypted backup automation (plus Linux `.sh` scripts), and execute a real restore drill using `backend/scripts/verify-restore-drill.ps1 -SourceDb <source>`.
+7. **Formal UAT & Deployment Sign-Off:** Obtain written business acceptance and RPO/RTO confirmation before any production deployment. Keep Online Store disabled until separate Chapa & ETB-pricing activation sign-off.
 
 ---
 
