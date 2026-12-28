@@ -59,9 +59,8 @@ jobs:
       - run: npm run db:migrate:deploy
       - run: npm run test:e2e
       - run: npm run build
-      - name: Production dependency security audit (advisory during M9 CI; blocks prod release)
-        continue-on-error: true
-        run: npm audit --omit=dev --audit-level=high
+      - name: Blocking production dependency security audit (all severities)
+        run: npm audit --omit=dev
 
   frontend:
     runs-on: ubuntu-latest
@@ -81,9 +80,8 @@ jobs:
       - run: npm run lint
       - run: npm test -- --run
       - run: npm run build
-      - name: Production dependency security audit (advisory during M9 CI; blocks prod release)
-        continue-on-error: true
-        run: npm audit --omit=dev --audit-level=high
+      - name: Blocking production dependency security audit (all severities)
+        run: npm audit --omit=dev
 
   playwright-e2e:
     runs-on: ubuntu-latest
