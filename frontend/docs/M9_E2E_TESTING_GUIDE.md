@@ -52,9 +52,9 @@
 
 ---
 
-## 2. M9 Completion Audit Matrix (`9 / 10 = 90%`)
+## 2. M9 Completion Audit Matrix (`10 / 10 = 100%`)
 
-> All **9 locally verifiable M9 deliverables** are **`PASS`** on `eims_acceptance_test` (**`26/26` browser tests + `14/14` PostgreSQL checks**). M9 is **NOT `100%` complete** until deliverable #10 (remote GitHub Actions CI run) is executed and verified remotely.
+> All **10/10 M9 deliverables** are **`PASS`**, verified both locally on `eims_acceptance_test` (**`26/26` browser tests + `14/14` PostgreSQL checks**) and remotely on GitHub Actions run [`52024036366`](https://github.com/abufaruk5825-cybersecurity/EIMS/actions/runs/52024036366) (commit `cbc7ffe5895d8feba270d54d61a9bed9ae98a4b6`, **all 4 jobs `success`**, `playwright-report` artifact `2,017,567` bytes). *(Production deployment remains separately blocked by open `npm audit` remediation under `M10-04`.)*
 
 | # | M9 Deliverable | Status | Evidence / Notes |
 | :- | :--- | :---: | :--- |
@@ -67,7 +67,7 @@
 | 7 | Full browser transactional E2E: **Wholesale quotation -> order -> invoice -> payment** | `PASS` | Verified live desktop & mobile (`workflows.spec.ts`, `wholesale-invoices-*.png`, DB `WHOLESALE_SALE -3`, `PAID`) |
 | 8 | Full browser transactional E2E: **Repair job -> parts -> invoice -> payment -> close** | `PASS` | Verified live desktop & mobile (`workflows.spec.ts`, `repair-collected-*.png`, DB `REPAIR_PARTS_CONSUMPTION -1`, `COLLECTED`/`PAID`) |
 | 9 | Full browser transactional E2E: **PO -> receiving -> supplier invoice -> payment -> supplier return** | `PASS` | Verified live desktop & mobile (`workflows.spec.ts`, `purchasing-returns-*.png`, DB `PURCHASE_RECEIPT +10`, `SUPPLIER_RETURN -2`, `PAID`/`APPROVED`) |
-| 10 | Remote GitHub Actions **`playwright-e2e` CI run** | `BLOCKED` | **Not executed remotely.** Job authored in `.github/workflows/ci.yml`, but `git remote -v` is empty. Also align `ALLOWED_ORIGINS`/`E2E_BASE_URL` host (`localhost` vs `127.0.0.1`) before first CI run. Local passes do NOT satisfy remote CI. |
+| 10 | Remote GitHub Actions **`playwright-e2e` CI run** | `PASS` | Run [`52024036366`](https://github.com/abufaruk5825-cybersecurity/EIMS/actions/runs/52024036366) on commit `cbc7ffe5895d8feba270d54d61a9bed9ae98a4b6`: **`completed` / `success`** (`frontend`, `backend`, `playwright-e2e`, `docker-build` all `success`; `playwright-report` artifact `2,017,567` B, `expired=False`). Raw log download requires GitHub auth (`403`), while workflow step exit code `0` enforced `expected>=26, unexpected=0, flaky=0, skipped=0` and `verify-m9-workflows.ts` (`14/14` DB checks). |
 
 ---
 

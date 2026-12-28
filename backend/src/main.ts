@@ -12,9 +12,10 @@ import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 import { PRODUCT_UPLOAD_DIR } from './modules/products/product-image.util';
 
 async function bootstrap() {
+  const isProd = process.env.NODE_ENV === 'production';
   const app = await NestFactory.create(AppModule, {
     rawBody: true,
-    logger: ['error', 'warn', 'log', 'debug'],
+    logger: isProd ? ['error', 'warn', 'log'] : ['error', 'warn', 'log', 'debug'],
   });
 
   const config = app.get(ConfigService);

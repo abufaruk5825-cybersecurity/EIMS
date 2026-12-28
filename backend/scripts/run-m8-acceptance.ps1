@@ -10,21 +10,32 @@
   Safety guarantees:
   - Never hardcodes, prints, logs, or saves passwords or DATABASE_URL.
   - Never reads or modifies backend/.env.
+  - Only permits explicitly allowlisted disposable test databases:
+    eims_acceptance_test (default) or eims_m8_prisma7_test.
   - Never targets eims_dev, production, or any remote host.
   - Never runs prisma migrate reset, prisma db push, db:seed, DROP DATABASE, or CREATE DATABASE.
   - Stops immediately on any failure and never automatically retries.
-  - Clears session DATABASE_URL and PGPASSWORD on completion or catchable error.
+  - Clears session DATABASE_URL, PGPASSWORD, and M8_EXPECTED_DB on completion or catchable error.
     (Note: forced termination or some Ctrl+C interruptions may bypass finally;
-     if interrupted, run Remove-Item Env:DATABASE_URL, Env:PGPASSWORD -ErrorAction SilentlyContinue
+     if interrupted, run Remove-Item Env:DATABASE_URL, Env:PGPASSWORD, Env:M8_EXPECTED_DB -ErrorAction SilentlyContinue
      or close the PowerShell window.)
 #>
+
+param(
+  [ValidateSet('eims_acceptance_test', 'eims_m8_prisma7_test')]
+  [string]$TargetDb = 'eims_acceptance_test'
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $currentStep = 'Initializing'
+$allowedTargetDbs = @('eims_acceptance_test', 'eims_m8_prisma7_test')
+if ($TargetDb -notin $allowedTargetDbs) {
+  throw "STOP: TargetDb '$TargetDb' is not in the explicit allowlist ($($allowedTargetDbs -join ', '))."
+}
 
 function Clear-M8SessionEnv {
-  Remove-Item Env:DATABASE_URL, Env:PGPASSWORD -ErrorAction SilentlyContinue
+  Remove-Item Env:DATABASE_URL, Env:PGPASSWORD, Env:M8_EXPECTED_DB -ErrorAction SilentlyContinue
   $dbCleared = -not (Test-Path Env:DATABASE_URL)
   $pwCleared = -not (Test-Path Env:PGPASSWORD)
   return "DATABASE_URL_CLEARED=$dbCleared; PGPASSWORD_CLEARED=$pwCleared"
@@ -37,6 +48,10 @@ function Remove-M8SecretText {
 }
 
 function Assert-M8TestTarget {
+  param([string]$ExpectedDb = $TargetDb)
+  if ($ExpectedDb -notin $allowedTargetDbs) {
+    throw "STOP: Expected database '$ExpectedDb' is not in the explicit allowlist."
+  }
   if (-not (Test-Path Env:DATABASE_URL) -or [string]::IsNullOrWhiteSpace($env:DATABASE_URL)) {
     throw 'STOP: Session DATABASE_URL is not set. Refusing to let Prisma or Jest fall back to .env (eims_dev).'
   }
@@ -51,23 +66,26 @@ function Assert-M8TestTarget {
   if ($u.Scheme -notin @('postgresql', 'postgres') -or
       $uHost -notin @('localhost', '127.0.0.1', '::1') -or
       $u.Port -ne 5432 -or
-      $uDb -ne 'eims_acceptance_test' -or
+      $uDb -ne $ExpectedDb -or
       $uUser -ne 'eims_app') {
-    throw "STOP: Effective DATABASE_URL does not match eims_acceptance_test on localhost:5432 as eims_app (got db='$uDb', host='$uHost', port='$($u.Port)', user='$uUser')."
+    throw "STOP: Effective DATABASE_URL does not match $ExpectedDb on localhost:5432 as eims_app (got db='$uDb', host='$uHost', port='$($u.Port)', user='$uUser')."
   }
   $prevEapLocal = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
   try {
+    $env:M8_EXPECTED_DB = $ExpectedDb
     $ncLines = @(& node -e "const u = new URL(process.env.DATABASE_URL || ''); console.log([u.protocol, u.hostname, u.port, u.pathname.slice(1), u.username].join('|'));" 2>&1 | ForEach-Object { "$_" })
     $ncExit = $LASTEXITCODE
   } finally {
+    Remove-Item Env:M8_EXPECTED_DB -ErrorAction SilentlyContinue
     $ErrorActionPreference = $prevEapLocal
   }
   $nc = ($ncLines -join '').Trim()
   if ($ncExit -ne 0) {
     throw "STOP: Node child-process DATABASE_URL check failed with exit code $ncExit"
   }
-  if ($nc -ne 'postgresql:|localhost|5432|eims_acceptance_test|eims_app') {
+  $expectedNc = "postgresql:|localhost|5432|${ExpectedDb}|eims_app"
+  if ($nc -ne $expectedNc) {
     throw "STOP: Child process saw unexpected DATABASE_URL target: $(Remove-M8SecretText $nc)"
   }
   return [pscustomobject]@{
@@ -107,7 +125,7 @@ try {
       throw 'STOP: Password cannot be empty.'
     }
     $encodedPw = [System.Uri]::EscapeDataString($plainPw)
-    $env:DATABASE_URL = "postgresql://eims_app:${encodedPw}@localhost:5432/eims_acceptance_test?schema=public"
+    $env:DATABASE_URL = "postgresql://eims_app:${encodedPw}@localhost:5432/${TargetDb}?schema=public"
     $env:PGPASSWORD = $plainPw
   } finally {
     if ($bstr -ne [IntPtr]::Zero) {
@@ -221,7 +239,7 @@ COMMIT;
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-      $verifyRows = @($verifySql | & $psql -h localhost -p 5432 -U eims_app -d eims_acceptance_test -v ON_ERROR_STOP=1 -X -A -t -F '|' 2>&1 | ForEach-Object { "$_" })
+      $verifyRows = @($verifySql | & $psql -h localhost -p 5432 -U eims_app -d $TargetDb -v ON_ERROR_STOP=1 -X -A -t -F '|' 2>&1 | ForEach-Object { "$_" })
       $psqlExit = $LASTEXITCODE
     } finally {
       $ErrorActionPreference = $prevEap
@@ -239,7 +257,7 @@ COMMIT;
   if (-not $idRow) { throw 'STOP: Missing IDENTITY verification row from psql.' }
   $idParts = $idRow -split '\|'
   if ($idParts.Count -ne 7 -or
-      $idParts[1] -ne 'eims_acceptance_test' -or
+      $idParts[1] -ne $TargetDb -or
       $idParts[2] -ne 'eims_app' -or
       $idParts[3] -ne 'eims_app' -or
       $idParts[4] -notin @('127.0.0.1', '127.0.0.1/32', '::1', '::1/128') -or
@@ -255,7 +273,7 @@ COMMIT;
   foreach ($row in $countRows) {
     $parts = $row -split '\|'
     if ($parts[1] -ne '0') {
-      throw "STOP: Database eims_acceptance_test is NOT empty ($row). Do not run migrations."
+      throw "STOP: Database $TargetDb is NOT empty ($row). Do not run migrations."
     }
   }
   Write-Host 'Empty disposable database check passed: all 11 non-system object checks returned 0.'
@@ -306,11 +324,12 @@ COMMIT;
   if ($statusText -match '\bP10\d\d\b|\bP30\d\d\b|failed migration|drift') {
     throw "STOP: Prisma migrate status reported a database/migration error (exit $statusExit)."
   }
+  $targetPattern = '\b' + [regex]::Escape($TargetDb) + '\b'
   if ($statusText -match '\beims_dev\b') {
-    throw 'STOP: Prisma migrate status referenced eims_dev instead of eims_acceptance_test.'
+    throw "STOP: Prisma migrate status referenced eims_dev instead of $TargetDb."
   }
-  if ($statusText -notmatch '\beims_acceptance_test\b') {
-    throw 'STOP: Prisma migrate status did not confirm target database eims_acceptance_test.'
+  if ($statusText -notmatch $targetPattern) {
+    throw "STOP: Prisma migrate status did not confirm target database $TargetDb."
   }
   foreach ($mig in $expectedMigrations) {
     if ($statusText -notmatch [regex]::Escape($mig)) {
@@ -318,11 +337,11 @@ COMMIT;
     }
   }
   if ($statusExit -ne 1) {
-    throw "STOP: Expected prisma migrate status exit code 1 (all 6 migrations pending on empty eims_acceptance_test), got exit code $statusExit."
+    throw "STOP: Expected prisma migrate status exit code 1 (all 6 migrations pending on empty $TargetDb), got exit code $statusExit."
   }
-  Write-Host "Verified: all 6 expected pending migrations reported against eims_acceptance_test (status exit $statusExit)."
+  Write-Host "Verified: all 6 expected pending migrations reported against $TargetDb (status exit $statusExit)."
 
-  # -- Step 5: Apply all 6 migrations only to eims_acceptance_test & verify DB --
+  # -- Step 5: Apply all 6 migrations only to allowlisted target & verify DB --
   $currentStep = 'Step 5 - Apply 6 migrations and verify public._prisma_migrations'
   $null = Assert-M8TestTarget
   $prevEap = $ErrorActionPreference
@@ -336,10 +355,10 @@ COMMIT;
   $deployLines | ForEach-Object { Write-Host (Remove-M8SecretText $_) }
   $deployText = $deployLines -join "`n"
   if ($deployText -match '\beims_dev\b') {
-    throw 'STOP: npm run db:migrate:deploy referenced eims_dev instead of eims_acceptance_test.'
+    throw "STOP: npm run db:migrate:deploy referenced eims_dev instead of $TargetDb."
   }
-  if ($deployText -notmatch '\beims_acceptance_test\b') {
-    throw 'STOP: npm run db:migrate:deploy did not confirm target database eims_acceptance_test.'
+  if ($deployText -notmatch $targetPattern) {
+    throw "STOP: npm run db:migrate:deploy did not confirm target database $TargetDb."
   }
   if ($deployExit -ne 0) {
     throw "STOP: npm run db:migrate:deploy failed with exit code $deployExit"
@@ -357,10 +376,10 @@ COMMIT;
   $postLines | ForEach-Object { Write-Host (Remove-M8SecretText $_) }
   $postText = $postLines -join "`n"
   if ($postText -match '\beims_dev\b') {
-    throw 'STOP: Post-deploy prisma migrate status referenced eims_dev instead of eims_acceptance_test.'
+    throw "STOP: Post-deploy prisma migrate status referenced eims_dev instead of $TargetDb."
   }
-  if ($postText -notmatch '\beims_acceptance_test\b') {
-    throw 'STOP: Post-deploy prisma migrate status did not confirm target database eims_acceptance_test.'
+  if ($postText -notmatch $targetPattern) {
+    throw "STOP: Post-deploy prisma migrate status did not confirm target database $TargetDb."
   }
   if ($postExit -ne 0) {
     throw "STOP: Post-deploy prisma migrate status failed with exit code $postExit"
@@ -371,7 +390,9 @@ COMMIT;
 
   $null = Assert-M8TestTarget
   $verifyMigJs = @'
-const { PrismaClient } = require('@prisma/client');
+const { PrismaPg } = require('@prisma/adapter-pg');
+const { Pool } = require('pg');
+const { PrismaClient } = require('./dist/generated/prisma/client.js');
 const expected = [
   '20261218065138_init',
   '20261225010500_add_product_image_url',
@@ -381,12 +402,19 @@ const expected = [
   '20261226030000_add_supplier_return_items',
 ];
 (async () => {
-  const prisma = new PrismaClient({ datasources: { db: { url: process.env.DATABASE_URL } } });
+  const allowed = new Set(['eims_acceptance_test', 'eims_m8_prisma7_test']);
+  const expectedDb = (process.env.M8_EXPECTED_DB || '').trim();
+  if (!allowed.has(expectedDb)) {
+    throw new Error('Expected database not in allowlist: ' + expectedDb);
+  }
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  const adapter = new PrismaPg(pool, { schema: 'public', disposeExternalPool: true });
+  const prisma = new PrismaClient({ adapter });
   try {
     const id = await prisma.$queryRawUnsafe('SELECT current_database() AS db');
     const db = id[0] && id[0].db;
-    if (db !== 'eims_acceptance_test') {
-      throw new Error('Unexpected connected database: ' + db);
+    if (db !== expectedDb) {
+      throw new Error('Unexpected connected database: ' + db + ' (expected ' + expectedDb + ')');
     }
     const rows = await prisma.$queryRawUnsafe(
       'SELECT migration_name, finished_at, rolled_back_at, applied_steps_count FROM public._prisma_migrations ORDER BY started_at ASC, migration_name ASC'
@@ -402,7 +430,13 @@ const expected = [
     }
     console.log('DB_MIGRATIONS_VERIFIED:' + db + ':' + rows.length);
   } finally {
-    await prisma.$disconnect();
+    try {
+      await prisma.$disconnect();
+    } finally {
+      if (!pool.ended) {
+        await pool.end();
+      }
+    }
   }
 })().catch((e) => { console.error(e.message); process.exit(1); });
 '@
@@ -410,17 +444,20 @@ const expected = [
   $prevEap = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
   try {
+    $env:M8_EXPECTED_DB = $TargetDb
     $migCheckOut = @($verifyMigJs | & node 2>&1 | ForEach-Object { "$_" })
     $migCheckExit = $LASTEXITCODE
   } finally {
+    Remove-Item Env:M8_EXPECTED_DB -ErrorAction SilentlyContinue
     $ErrorActionPreference = $prevEap
   }
   $migCheckOut | ForEach-Object { Write-Host (Remove-M8SecretText $_) }
   if ($migCheckExit -ne 0) {
     throw "STOP: Post-deploy _prisma_migrations database verification failed with exit code $migCheckExit"
   }
-  if (($migCheckOut -join "`n") -notmatch 'DB_MIGRATIONS_VERIFIED:eims_acceptance_test:6') {
-    throw 'STOP: Did not receive expected DB_MIGRATIONS_VERIFIED:eims_acceptance_test:6 confirmation.'
+  $expectedMigBanner = 'DB_MIGRATIONS_VERIFIED:' + [regex]::Escape($TargetDb) + ':6'
+  if (($migCheckOut -join "`n") -notmatch $expectedMigBanner) {
+    throw "STOP: Did not receive expected DB_MIGRATIONS_VERIFIED:${TargetDb}:6 confirmation."
   }
 
   # -- Step 6: Run 8 guard + 6 live PostgreSQL acceptance tests (JSON validation) --

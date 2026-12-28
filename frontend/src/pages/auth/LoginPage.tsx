@@ -1,18 +1,15 @@
 import { useId, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
-import { z } from 'zod';
-import { zodResolver } from '@hookform/resolvers/zod';
+import { validateEmail } from '../../utils/validation';
 import { authService } from '../../services/auth.service';
 import { useAuthStore } from '../../store/auth.store';
 import { ApiError } from '../../services/api';
 
-const loginSchema = z.object({
-  email: z.string().trim().min(1, 'Email address is required').email('Enter a valid email address (e.g. name@example.com)'),
-  password: z.string().min(8, 'Password must be at least 8 characters'),
-});
-
-type LoginForm = z.infer<typeof loginSchema>;
+type LoginForm = {
+  email: string;
+  password: string;
+};
 
 export function LoginPage() {
   const navigate = useNavigate();
@@ -26,12 +23,12 @@ export function LoginPage() {
     register,
     handleSubmit,
     formState: { errors, isSubmitting },
-  } = useForm<LoginForm>({ resolver: zodResolver(loginSchema), mode: 'onTouched' });
+  } = useForm<LoginForm>({ mode: 'onTouched' });
 
   const onSubmit = async (data: LoginForm) => {
     setServerError(null);
     try {
-      const result = await authService.login(data.email, data.password);
+      const result = await authService.login(data.email.trim(), data.password);
       setAuth(result.user, result.accessToken);
       if (result.user.mustChangePassword) {
         navigate('/change-password', { replace: true });
@@ -68,7 +65,9 @@ export function LoginPage() {
             type="email"
             autoComplete="email"
             aria-invalid={Boolean(errors.email)}
-            {...register('email')}
+            {...register('email', {
+              validate: (value) => validateEmail(value, true),
+            })}
             className="w-full rounded-lg border border-slate-600 bg-slate-700 px-3 py-2.5 text-sm text-white placeholder-slate-500 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
             placeholder="you@example.com"
           />
@@ -88,7 +87,10 @@ export function LoginPage() {
               type={showPassword ? 'text' : 'password'}
               autoComplete="current-password"
               aria-invalid={Boolean(errors.password)}
-              {...register('password')}
+              {...register('password', {
+                required: 'Password must be at least 8 characters',
+                minLength: { value: 8, message: 'Password must be at least 8 characters' },
+              })}
               className="w-full rounded-lg border border-slate-600 bg-slate-700 py-2.5 pl-3 pr-10 text-sm text-white placeholder-slate-500 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
               placeholder="••••••••"
             />

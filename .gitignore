@@ -28,6 +28,8 @@ out/
 
 # ── Prisma ────────────────────────────────────────────────────────────────────
 # Track prisma/migrations/**/migration.sql in Git so deployments and CI stay reproducible.
+# Ignore generated Prisma 7 client output.
+backend/src/generated/prisma/
 # Never commit database dumps or backups.
 backups/
 *.dump

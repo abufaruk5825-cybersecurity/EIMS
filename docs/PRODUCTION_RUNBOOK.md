@@ -51,16 +51,24 @@ Pending (apply via `npm run db:migrate:deploy` only after explicit approval):
 - Pass a URL-encoded `DATABASE_URL` in Compose/container environments so reserved password characters never break URI parsing.
 - Keep `backend/uploads/private-receipts/` **never** mounted as public static storage.
 - Health check endpoint: `GET /api/v1/health` (`@SkipThrottle()`, returns HTTP 200 `{ status: "ok", database: "up" }`, HTTP 503 if DB unreachable).
-- Container security: `backend/Dockerfile` prunes `devDependencies` and runs as non-root `eims`; `frontend/nginx.conf` enables `server_tokens off`, `gzip`, CSP, `Permissions-Policy`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, and 6 MB upload limit. Both directories have `.dockerignore` files.
+- Container & proxy hardening (`docker-compose.prod.example.yml`, `frontend/nginx.conf`, `frontend/nginx.tls.example.conf`):
+  - `postgres:18-alpine` mounts `pgdata:/var/lib/postgresql` (PostgreSQL 18 default `PGDATA=/var/lib/postgresql/18/docker`; do **not** mount `/var/lib/postgresql/data`). Port `5432` is never published on the host.
+  - All services use `no-new-privileges:true`, `cap_drop: [ALL]` (with minimal required `cap_add` only for `postgres` and `nginx:1.27-alpine`), CPU/memory limits, and `internal: true` networking (`frontend` bridges `edge` + `internal` and binds `127.0.0.1:8080:80`).
+  - Database responsibilities are separated: `backend` uses least-privilege `DATABASE_URL` (`eims_app`), while the opt-in `migrate` profile (`docker compose --profile migrate run --rm migrate`) uses `MIGRATION_DATABASE_URL` (`eims_migrator`) and runs `./node_modules/.bin/prisma migrate deploy`.
+  - `backend/Dockerfile` prunes `devDependencies`, runs as non-root `eims`, and supports `read_only: true` + `tmpfs: [/tmp]` (uploads volume stays writable).
+  - `frontend/nginx.conf` is **HTTP-only** (no HSTS) and repeats all 5 security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `Content-Security-Policy`) inside `location /assets/` so Nginx header inheritance is preserved. CSP retains `style-src 'self' 'unsafe-inline'` for Tailwind/runtime styles.
+  - `frontend/nginx.tls.example.conf` provides the separate HTTPS/TLS terminator template (HTTP→HTTPS `301`, TLS `1.2`/`1.3`, placeholder cert/key paths, HSTS in HTTPS block only, forwarding headers to `127.0.0.1:8080`).
+- Production logging hardening: `NODE_ENV=production` disables Nest `'debug'` logs and Prisma query events, and `LoggingInterceptor` emits single-entry structured JSON logs (`X-Request-Id`, sanitized URL, status, duration, safe `errorName`) for both success and error responses without logging bodies, headers, cookies, tokens, or error messages.
+- **Open security blocker (`M10-04`):** Production `npm audit --omit=dev` fails (backend `4 high`, frontend `2 high, 1 moderate`). Production deployment remains blocked until remediated and CI audits are restored to blocking mode.
 
 ---
 
 ## 4. Backup, Restore & Zero-Downtime Rollout
 
-1. **Automated daily backups:** Run `backend/scripts/backup-eims-prod.ps1` (Windows) or `pg_dump -Fc -Z 6 -U eims_app -d eims_prod -f /backups/eims_prod_$(date +%F).dump` + `pg_restore --list` verification + off-host encrypted copy + SHA-256 manifest.
-2. **Monthly restore drill:** Run `backend/scripts/verify-restore-drill.ps1` targeting a **disposable empty `*_test` database** only (refuses `eims_dev`, `eims_prod`, `postgres`), verifying SHA-256 and public table count.
-3. **Release rollout order:** Backup DB → `prisma migrate deploy` (never `migrate dev` / `reset`) → deploy backend container → verify `/api/v1/health` → deploy frontend container → smoke test critical workflows behind HTTPS/TLS reverse proxy.
-4. **Rollback:** Restore pre-release backup into a new database and swap DNS/compose target only after forensic capture of failed state.
+1. **Automated daily backups:** Run `backend/scripts/backup-eims-prod.ps1` (Windows) or `pg_dump -Fc -Z 6 -U eims_app -d eims_prod -f /backups/eims_prod_$(date +%F).dump` + `pg_restore --list` verification + off-host encrypted copy + SHA-256 manifest. *(Linux `.sh` automation, scheduling, retention pruning, `/app/uploads` backup, and alerting remain pending hosting.)*
+2. **Monthly restore drill:** Run `backend/scripts/verify-restore-drill.ps1 -DumpFile <dump> -TargetTestDb <disposable_test_db> -SourceDb <source_db>` targeting a **disposable empty `*_test` database** only (refuses `eims_dev`, `eims_prod`, `postgres`). Compares SHA-256, public table identities (missing/unexpected tables), and exact per-table row counts inside read-only transactions. Passing `-AllowRestoreOnly` skips source comparison and explicitly outputs `RESTORE_DRILL_PARTIAL` (not a full verification).
+3. **Release rollout order:** Backup DB → `docker compose --profile migrate run --rm migrate` (or `npm run db:migrate:deploy` — never `migrate dev` / `reset`) → deploy backend container → verify `/api/v1/health` → deploy frontend container → smoke test critical workflows behind HTTPS/TLS reverse proxy.
+4. **Rollback:** Restore pre-release backup into a new database and swap DNS/compose target only after forensic capture of failed state. *(Confirm concrete RPO/RTO targets and validate rollback steps on staging before production launch.)*
 
 ---
 

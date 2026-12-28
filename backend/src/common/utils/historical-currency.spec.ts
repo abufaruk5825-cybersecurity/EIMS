@@ -1,6 +1,8 @@
 import { BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Decimal } from '@prisma/client/runtime/library';
+import { Prisma } from '../../generated/prisma/client';
+type Decimal = Prisma.Decimal;
+const Decimal = Prisma.Decimal;
 import { createHmac } from 'crypto';
 import { ReportsService } from '../../modules/reports/reports.service';
 import { SalesService } from '../../modules/sales/sales.service';

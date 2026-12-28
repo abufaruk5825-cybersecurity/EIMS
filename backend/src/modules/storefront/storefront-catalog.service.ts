@@ -1,6 +1,8 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Decimal } from '@prisma/client/runtime/library';
+import { Prisma } from '../../generated/prisma/client';
+type Decimal = Prisma.Decimal;
+const Decimal = Prisma.Decimal;
 import { PrismaService } from '../../prisma/prisma.service';
 import { buildMeta } from '../../common/dto/pagination.dto';
 import { resolveOnlineEtbPrice } from '../../common/utils/currency.util';

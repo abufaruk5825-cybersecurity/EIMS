@@ -1,6 +1,8 @@
-import { PrismaClient } from '@prisma/client';
-import { Decimal } from '@prisma/client/runtime/library';
+import { Prisma, PrismaClient } from '../../generated/prisma/client';
 import { randomUUID } from 'crypto';
+
+type Decimal = Prisma.Decimal;
+const Decimal = Prisma.Decimal;
 
 type TxClient = Omit<
   PrismaClient,
@@ -8,7 +10,6 @@ type TxClient = Omit<
   | '$disconnect'
   | '$on'
   | '$transaction'
-  | '$use'
   | '$extends'
 >;
 

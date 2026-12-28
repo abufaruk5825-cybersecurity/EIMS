@@ -24,13 +24,17 @@ import * as dotenv from 'dotenv';
 // Load .env from the backend root directory
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
-import { PrismaClient } from '@prisma/client';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { Pool } from 'pg';
+import { PrismaClient } from '../src/generated/prisma/client';
 import {
   bootstrapInitialAdmin,
   seedSystemRoles,
 } from '../src/modules/roles/seed-safety.util';
 
-const prisma = new PrismaClient();
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const adapter = new PrismaPg(pool, { schema: 'public', disposeExternalPool: true });
+const prisma = new PrismaClient({ adapter });
 
 // ── Default settings (unchanged; currency policy pending approval) ─────────
 const DEFAULT_SETTINGS: Record<string, { value: string; dataType: string }> = {
