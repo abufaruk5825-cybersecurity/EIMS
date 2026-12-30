@@ -158,9 +158,12 @@ export class AuthController {
   @Post('forgot-password')
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { limit: 10, ttl: 60000 } })
-  @ApiOperation({ summary: 'Request password reset email' })
+  @ApiOperation({
+    summary: 'Anti-enumeration placeholder (self-service email reset deferred to Release 2)',
+  })
   async forgotPassword(@Body() _dto: ForgotPasswordDto) {
-    // Always return 200 to prevent user enumeration
+    // Always return 200 to prevent user enumeration.
+    // Self-service email reset tokens & delivery are deferred to Release 2.
     return { message: 'If that email exists, a reset link has been sent' };
   }
 }

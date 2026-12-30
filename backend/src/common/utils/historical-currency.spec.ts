@@ -367,6 +367,16 @@ describe('Historical Transaction Currency Preservation & Completeness', () => {
       const raw = JSON.stringify(payload);
       const sig = createHmac('sha256', 'chapa-webhook-test').update(raw).digest('hex');
 
+      const tx = {
+        onlinePayment: {
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        },
+        onlineOrder: {
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+          update: jest.fn().mockResolvedValue({}),
+        },
+        onlineOrderStatusHistory: { create: jest.fn().mockResolvedValue({}) },
+      };
       const prisma = {
         onlinePayment: {
           findUnique: jest.fn().mockResolvedValue({
@@ -379,16 +389,17 @@ describe('Historical Transaction Currency Preservation & Completeness', () => {
             currency: 'ETB',
             order: { status: 'PENDING_PAYMENT' },
           }),
-          update: jest.fn().mockResolvedValue({}),
+          updateMany: tx.onlinePayment.updateMany,
         },
-        onlineOrder: { update: jest.fn().mockResolvedValue({}) },
-        onlineOrderStatusHistory: { create: jest.fn().mockResolvedValue({}) },
-        $transaction: jest.fn(async (ops: Promise<unknown>[]) => Promise.all(ops)),
+        onlineOrder: tx.onlineOrder,
+        onlineOrderStatusHistory: tx.onlineOrderStatusHistory,
+        $transaction: jest.fn(async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx)),
       };
 
       jest.spyOn(global, 'fetch').mockResolvedValue({
         ok: true,
-        json: async () => ({ status: 'success', data: verifyData }),
+        status: 200,
+        text: async () => JSON.stringify({ status: 'success', data: verifyData }),
       } as unknown as Response);
 
       const svc = new StoreOrdersService(prisma as never, config, { log: jest.fn() } as never);
@@ -452,7 +463,7 @@ describe('Historical Transaction Currency Preservation & Completeness', () => {
         currency: 'ETB',
       });
       await expect(res).resolves.toEqual({ ok: true, status: 'PAID' });
-      expect(prisma.onlinePayment.update).toHaveBeenCalledTimes(1);
+      expect(prisma.onlinePayment.updateMany).toHaveBeenCalledTimes(1);
     });
   });
 });

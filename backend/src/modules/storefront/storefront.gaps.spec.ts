@@ -207,6 +207,7 @@ describe('Online Store Remaining Gaps — Unit & Security Tests', () => {
 
     it('blocks adding an unpublished variant to the public shopping cart', async () => {
       const prisma = {
+        setting: { findUnique: jest.fn().mockResolvedValue({ value: 'true' }) },
         productVariant: {
           findUnique: jest.fn().mockResolvedValue({
             id: 'var-hidden',

@@ -1,7 +1,6 @@
 // EIMS — Prisma Schema
-// Version: 1.0 (Phase 2 Architecture — PROPOSED, not yet migrated)
-// Status: Presented for approval. No migration runs until Phase 4 is authorized.
-// Last Updated: 2025-07
+// Engine: Prisma 7.10.1 with @prisma/adapter-pg (PostgreSQL 18)
+// Config: backend/prisma.config.ts | Migrations: backend/prisma/migrations/ (6 ordered SQL migrations)
 //
 // NOTES:
 // - All monetary fields use Decimal(19,4) — never Float

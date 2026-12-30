@@ -36,6 +36,12 @@ import {
   UpdateOnlineOrderStatusDto,
   VerifyOnlinePaymentDto,
 } from './dto/store-orders.dto';
+import {
+  assertOnlineStoreEnabled,
+  isOnlineStoreEnabledValue,
+} from './store-enabled.util';
+
+const CHAPA_TIMEOUT_MS = 10_000;
 
 export const PRIVATE_RECEIPT_DIR = path.resolve(
   process.cwd(),
@@ -100,20 +106,55 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
     return wh;
   }
 
+  private async fetchChapaJson<T>(url: string, init: RequestInit): Promise<{ ok: boolean; status: number; data: T }> {
+    let res: globalThis.Response;
+    try {
+      res = await fetch(url, {
+        ...init,
+        signal: AbortSignal.timeout(CHAPA_TIMEOUT_MS),
+      });
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      if (name === 'TimeoutError' || name === 'AbortError') {
+        throw new ServiceUnavailableException('Chapa payment gateway request timed out');
+      }
+      throw new ServiceUnavailableException('Unable to reach Chapa payment gateway');
+    }
+
+    let rawText = '';
+    try {
+      rawText = await res.text();
+    } catch {
+      throw new ServiceUnavailableException('Failed to read Chapa payment gateway response');
+    }
+
+    try {
+      const parsed = JSON.parse(rawText) as T;
+      return { ok: res.ok, status: res.status, data: parsed };
+    } catch {
+      throw new ServiceUnavailableException('Chapa payment gateway returned an invalid non-JSON response');
+    }
+  }
+
   private async getOnlineSettings() {
-    const rows = await this.prisma.setting.findMany({
-      where: {
-        key: {
-          in: [
-            'onlineStoreEnabled',
-            'onlineCurrency',
-            'onlineDefaultDeliveryFee',
-            'onlineReservationMinutes',
-            'onlineBankTransferExpiryHours',
-          ],
+    let rows: Array<{ key: string; value: string }>;
+    try {
+      rows = await this.prisma.setting.findMany({
+        where: {
+          key: {
+            in: [
+              'onlineStoreEnabled',
+              'onlineCurrency',
+              'onlineDefaultDeliveryFee',
+              'onlineReservationMinutes',
+              'onlineBankTransferExpiryHours',
+            ],
+          },
         },
-      },
-    });
+      });
+    } catch {
+      throw new ServiceUnavailableException('The Online Store is currently disabled and unavailable.');
+    }
     const map = new Map(rows.map((r) => [r.key, r.value]));
     const configuredCurrency = (map.get('onlineCurrency') || 'ETB').trim().toUpperCase();
     if (configuredCurrency !== 'ETB') {
@@ -122,7 +163,7 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
       );
     }
     return {
-      enabled: map.get('onlineStoreEnabled') !== 'false',
+      enabled: isOnlineStoreEnabledValue(map.get('onlineStoreEnabled')),
       currency: 'ETB' as const,
       defaultDeliveryFee: new Decimal(map.get('onlineDefaultDeliveryFee') || '0'),
       reservationMinutes: Math.max(5, Number(map.get('onlineReservationMinutes') || 30)),
@@ -633,6 +674,7 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
 
   // ── Chapa Payment Initiation & Verified Webhook ──────────────────────────
   async initiateChapaPayment(orderNumber: string, trackingCode: string) {
+    await assertOnlineStoreEnabled(this.prisma);
     const secretKey = this.config.get<string>('app.onlineStore.chapaSecretKey');
     if (!secretKey) {
       throw new ServiceUnavailableException(
@@ -669,7 +711,11 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
     const publicUrl = this.config.get<string>('app.onlineStore.publicUrl') || 'http://localhost:5173';
     const nameParts = order.customer.name.trim().split(/\s+/);
 
-    const res = await fetch(`${baseUrl}/transaction/initialize`, {
+    const { ok: initOk, data } = await this.fetchChapaJson<{
+      status?: string;
+      data?: { checkout_url?: string };
+      message?: string;
+    }>(`${baseUrl}/transaction/initialize`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${secretKey}`,
@@ -688,8 +734,7 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
       }),
     });
 
-    const data = (await res.json()) as { status?: string; data?: { checkout_url?: string }; message?: string };
-    if (!res.ok || !data?.data?.checkout_url) {
+    if (!initOk || !data?.data?.checkout_url) {
       throw new BadRequestException(data?.message || 'Failed to initialize Chapa payment');
     }
 
@@ -701,6 +746,9 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
     const secretKey = this.config.get<string>('app.onlineStore.chapaSecretKey');
     if (!webhookSecret || !secretKey) {
       throw new ServiceUnavailableException('Chapa webhook secrets are not configured');
+    }
+    if (!rawBody || typeof rawBody !== 'string' || rawBody.trim().length === 0) {
+      throw new BadRequestException('Original raw request body is required for webhook signature verification');
     }
     if (!signatureHeader) {
       throw new BadRequestException('Missing webhook signature');
@@ -728,14 +776,13 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
 
     // Server-to-server verification — never trust webhook payload status alone
     const baseUrl = this.config.get<string>('app.onlineStore.chapaBaseUrl') || 'https://api.chapa.co/v1';
-    const verifyRes = await fetch(`${baseUrl}/transaction/verify/${encodeURIComponent(txRef)}`, {
-      headers: { Authorization: `Bearer ${secretKey}` },
-    });
-    const verified = (await verifyRes.json()) as {
+    const { ok: verifyOk, data: verified } = await this.fetchChapaJson<{
       status?: string;
       data?: { status?: string; amount?: string | number; currency?: string; tx_ref?: string };
-    };
-    if (!verifyRes.ok || verified?.data?.status !== 'success') {
+    }>(`${baseUrl}/transaction/verify/${encodeURIComponent(txRef)}`, {
+      headers: { Authorization: `Bearer ${secretKey}` },
+    });
+    if (!verifyOk || verified?.data?.status !== 'success') {
       return { ok: false, status: 'not_verified' };
     }
     if (!verified.data.tx_ref || verified.data.tx_ref !== payment.providerTxRef) {
@@ -755,40 +802,57 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    await this.prisma.$transaction([
-      this.prisma.onlinePayment.update({
-        where: { id: payment.id },
+    const verifiedStatus = verified.data.status;
+    const verifiedCurrency = verified.data.currency;
+
+    return this.prisma.$transaction(async (tx) => {
+      const claim = await tx.onlinePayment.updateMany({
+        where: { id: payment.id, status: { not: 'PAID' } },
         data: {
           status: 'PAID',
           providerEventId: eventId,
           verifiedAt: new Date(),
-          rawPayloadSanitized: { status: verified.data.status, amount: paidAmt.toFixed(2), currency: verified.data.currency },
+          rawPayloadSanitized: {
+            status: verifiedStatus,
+            amount: paidAmt.toFixed(2),
+            currency: verifiedCurrency,
+          },
         },
-      }),
-      this.prisma.onlineOrder.update({
-        where: { id: payment.orderId },
+      });
+      if (claim.count === 0) {
+        return { ok: true, idempotent: true };
+      }
+
+      const orderConfirmed = await tx.onlineOrder.updateMany({
+        where: { id: payment.orderId, status: 'PENDING_PAYMENT' },
         data: {
           paymentStatus: 'PAID',
-          status: payment.order.status === 'PENDING_PAYMENT' ? 'CONFIRMED' : payment.order.status,
+          status: 'CONFIRMED',
           reservationExpiresAt: null,
         },
-      }),
-      ...(payment.order.status === 'PENDING_PAYMENT'
-        ? [
-            this.prisma.onlineOrderStatusHistory.create({
-              data: {
-                orderId: payment.orderId,
-                fromStatus: 'PENDING_PAYMENT',
-                toStatus: 'CONFIRMED',
-                note: 'Payment verified via Chapa gateway',
-                actorType: 'SYSTEM',
-              },
-            }),
-          ]
-        : []),
-    ]);
+      });
+      if (orderConfirmed.count === 0) {
+        await tx.onlineOrder.update({
+          where: { id: payment.orderId },
+          data: {
+            paymentStatus: 'PAID',
+            reservationExpiresAt: null,
+          },
+        });
+      } else {
+        await tx.onlineOrderStatusHistory.create({
+          data: {
+            orderId: payment.orderId,
+            fromStatus: 'PENDING_PAYMENT',
+            toStatus: 'CONFIRMED',
+            note: 'Payment verified via Chapa gateway',
+            actorType: 'SYSTEM',
+          },
+        });
+      }
 
-    return { ok: true, status: 'PAID' };
+      return { ok: true, status: 'PAID' };
+    });
   }
 
   // ── Admin Order Management (Staff RBAC) ──────────────────────────────────

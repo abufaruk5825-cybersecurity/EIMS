@@ -236,7 +236,10 @@ export class StoreOrdersController {
     @Body() payload: Record<string, unknown>,
   ) {
     const rawReq = req as Request & { rawBody?: Buffer };
-    const rawBody = rawReq.rawBody ? rawReq.rawBody.toString('utf8') : JSON.stringify(payload ?? {});
+    if (!rawReq.rawBody || !Buffer.isBuffer(rawReq.rawBody) || rawReq.rawBody.length === 0) {
+      throw new BadRequestException('Original raw request body is required for webhook signature verification');
+    }
+    const rawBody = rawReq.rawBody.toString('utf8');
     return this.ordersService.handleChapaWebhook(rawBody, chapaSig || xChapaSig, payload ?? {});
   }
 }
