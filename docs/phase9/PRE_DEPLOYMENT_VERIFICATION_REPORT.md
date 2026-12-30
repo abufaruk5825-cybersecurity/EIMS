@@ -1,9 +1,14 @@
 # EIMS — Pre-Deployment Verification Report
 
-**Date:** 2026-12-26 *(updated 2026-12-27 with verified M9/CI/Git tracking & M10 Batch 1 status)*
+**Date:** 2026-12-26 *(updated 2026-12-28 with verified M10-04A–D merge & M10-07 hardening status)*
 **Project Root:** `C:\Users\seyna\EIMS`  
-**Overall Release 1 Decision:** **NOT APPROVED FOR PRODUCTION DEPLOYMENT** *(M10-04 dependency advisories and infrastructure/UAT gates remain open)*
-**Online Store Status:** **DISABLED & UNPUBLISHED** (separate activation approval required)
+**Overall Release 1 Decision:** **NOT APPROVED FOR PRODUCTION DEPLOYMENT** *(hosting, TLS, backup/restore, monitoring, UAT, OD-001/OD-006, and `eims_dev` migration gates remain open)*
+**Online Store Status:** **DISABLED & UNPUBLISHED** (fail-closed; separate activation approval required)
+
+> **2026-12-28 Status Update (preserving the 2026-12-26 snapshot below):**
+> - **M10-04A–D merged to `main` (`80ae3396425ee8b775678bcbce4287bf59388b4f`, PR #2):** Upgraded backend to **Prisma `7.10.1` + `@prisma/adapter-pg`**, remediated frontend production (`react-router-dom@7.18.8`, removed `zod`/`@hookform/resolvers`) and dev (`vitest@4.1.12`, `jsdom@29.1.1`, `parse5@8.1.1`) dependencies, and restored **blocking** `npm audit --omit=dev` gates in CI. Post-merge **CI Run #16 ([`52262267698`](https://github.com/abufaruk5825-cybersecurity/EIMS/actions/runs/52262267698))** completed **`success`**.
+> - **M10-07 hardening (`fix/m10-07-production-hardening`):** Added dedicated Docker `migrator` stage (lean `runner` without Prisma CLI), strict fail-closed Online Store enforcement (`onlineStoreEnabled === 'true'`), hardened Chapa webhook (no `rawBody` fallback, 10s timeouts, safe JSON parse, atomic idempotent payment update), React `ErrorBoundary` (root, `AppLayout`, `StoreLayout`), and refreshed documentation.
+- **Current audit state (`2026-12-30`):** Backend & frontend production audits = **`0` vulnerabilities**; full dev-only audits: frontend **`1 moderate`** (`minimatch` `GHSA-p9q2-3w37-w9wr`), backend **`3 moderate`** (`@nestjs/cli` -> `glob` -> `minimatch`). **Production deployment has NOT occurred.**
 
 > **2026-12-27 Status Update (preserving the 2026-12-26 snapshot below):**
 > - **Git & migrations:** All `6/6` Prisma migration SQL files plus `migration_lock.toml` are now tracked in Git (commit `cbc7ffe5895d8feba270d54d61a9bed9ae98a4b6`, pushed to `origin/main`).
@@ -71,7 +76,7 @@
 4. **M6 (Dynamic Tax Engine / OD-001):** Ethiopian tax policy decision pending (rates, inclusive/exclusive mode, exemptions, rounding, receipt TIN/FS requirements).
 5. **M9 (Playwright E2E Execution):** *Resolved (`2026-12-27` — `10/10 = 100%` COMPLETE):* Local live run on `eims_acceptance_test` passed `18/18` baseline, `4/4` desktop, `4/4` mobile (`26/26` total), and `14/14` PostgreSQL acceptance checks. Remote GitHub Actions run `52024036366` passed all `4` jobs.
 6. **M10 Infrastructure & Security Checks (updated 2026-12-27):**
-   - **M10-04 blocker:** Online `npm audit --omit=dev` failed (`2026-12-27`): backend `4 high`, frontend `2 high, 1 moderate`. Production deployment remains blocked until remediated and CI audits are restored to blocking mode.
+   - **M10-04 blocker (resolved `2026-12-28`; re-verified `2026-12-30`):** Backend & frontend `npm audit --omit=dev` report **`0` vulnerabilities** and are **blocking** in CI (merged via PR #2 `80ae339`, Run #16 `52262267698` `success`). Dev-only deltas: frontend `1 moderate` (`minimatch` `GHSA-p9q2-3w37-w9wr`), backend `3 moderate` (`@nestjs/cli` toolchain).
    - Run full Compose runtime validation on a Docker-enabled staging host (`docker` and `nginx` are not installed locally; image builds passed in CI `docker-build`).
    - Provision real domain, DNS, and TLS certificates using `frontend/nginx.tls.example.conf` (or Caddy/Traefik/ALB) with HSTS enabled strictly on HTTPS.
    - Configure centralized logging/monitoring/alerting, off-host encrypted backup automation (plus Linux `.sh` scripts), and execute a real restore drill using `backend/scripts/verify-restore-drill.ps1 -SourceDb <source>`.

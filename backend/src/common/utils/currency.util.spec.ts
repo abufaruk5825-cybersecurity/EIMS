@@ -116,6 +116,7 @@ describe('Multi-Currency Safety & ETB-Only Online Store', () => {
   describe('Online Store & Chapa ETB-only enforcement', () => {
     it('hides USD-priced variants without explicit ETB onlinePrice from public catalog', async () => {
       const prisma = {
+        setting: { findUnique: jest.fn().mockResolvedValue({ value: 'true' }) },
         warehouse: { findMany: jest.fn().mockResolvedValue([{ id: 'wh-1' }]) },
         product: {
           findMany: jest.fn().mockResolvedValue([
@@ -169,6 +170,7 @@ describe('Multi-Currency Safety & ETB-Only Online Store', () => {
 
     it('blocks adding a USD variant without ETB onlinePrice to the shopping cart', async () => {
       const prisma = {
+        setting: { findUnique: jest.fn().mockResolvedValue({ value: 'true' }) },
         productVariant: {
           findUnique: jest.fn().mockResolvedValue({
             id: 'v-usd',
@@ -193,6 +195,7 @@ describe('Multi-Currency Safety & ETB-Only Online Store', () => {
         ),
       } as unknown as ConfigService;
       const prisma = {
+        setting: { findUnique: jest.fn().mockResolvedValue({ value: 'true' }) },
         onlineOrder: {
           findFirst: jest.fn().mockResolvedValue({
             orderNumber: 'ONL-9',

@@ -1,11 +1,13 @@
 import { ReactNode, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCustomerAuthStore } from '../../store/customerAuth.store';
 import { refreshCustomerToken, storefrontService } from '../../services/storefront.service';
+import { ErrorBoundary } from '../ui/ErrorBoundary';
 
 export function StoreLayout({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const qc = useQueryClient();
   const customer = useCustomerAuthStore((s) => s.customer);
   const isAuthenticated = useCustomerAuthStore((s) => s.isAuthenticated);
@@ -110,7 +112,17 @@ export function StoreLayout({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8">{children}</main>
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8">
+        <ErrorBoundary
+          scope="store"
+          title="Storefront view error"
+          homeHref="/shop"
+          homeLabel="Back to Store"
+          resetKey={location.pathname}
+        >
+          {children}
+        </ErrorBoundary>
+      </main>
 
       <footer className="border-t border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-6 text-xs text-slate-500 sm:px-6 lg:px-8">

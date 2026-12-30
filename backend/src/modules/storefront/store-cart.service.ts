@@ -5,6 +5,10 @@ const Decimal = Prisma.Decimal;
 import { createHash, randomBytes } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { resolveOnlineEtbPrice } from '../../common/utils/currency.util';
+import {
+  assertOnlineStoreEnabled,
+  readOnlineStoreEnabled,
+} from './store-enabled.util';
 
 @Injectable()
 export class StoreCartService {
@@ -62,6 +66,10 @@ export class StoreCartService {
   }
 
   async getCart(customerAccountId?: string, guestToken?: string) {
+    const enabled = await readOnlineStoreEnabled(this.prisma);
+    if (!enabled) {
+      return { items: [], itemCount: 0, subtotal: '0.00', hasStockIssues: false };
+    }
     const cart = customerAccountId
       ? await this.prisma.onlineCart.findUnique({
           where: { customerAccountId },
@@ -186,6 +194,7 @@ export class StoreCartService {
     customerAccountId?: string,
     guestToken?: string,
   ) {
+    await assertOnlineStoreEnabled(this.prisma);
     const qty = new Decimal(quantityRaw);
     if (qty.lte(0) || !qty.isInteger()) {
       throw new BadRequestException('Quantity must be a positive whole number');

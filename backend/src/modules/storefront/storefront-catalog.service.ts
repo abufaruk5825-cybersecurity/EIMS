@@ -6,6 +6,10 @@ const Decimal = Prisma.Decimal;
 import { PrismaService } from '../../prisma/prisma.service';
 import { buildMeta } from '../../common/dto/pagination.dto';
 import { resolveOnlineEtbPrice } from '../../common/utils/currency.util';
+import {
+  assertOnlineStoreEnabled,
+  isOnlineStoreEnabledValue,
+} from './store-enabled.util';
 
 export interface StoreCatalogQuery {
   q?: string;
@@ -35,33 +39,44 @@ export class StorefrontCatalogService {
   }
 
   private async getStoreConfig() {
-    const rows = await this.prisma.setting.findMany({
-      where: {
-        key: {
-          in: [
-            'onlineStoreEnabled',
-            'onlineCurrency',
-            'onlineDefaultDeliveryFee',
-            'onlineReservationMinutes',
-            'onlineBankTransferExpiryHours',
-            'onlineBankTransferInstructions',
-          ],
-        },
-      },
-    });
-    const map = new Map(rows.map((r) => [r.key, r.value]));
     const fallbackInstructions =
       this.config.get<string>('app.onlineStore.bankTransferInstructions') ||
       'Transfer the exact order total and upload your payment receipt from your order page.';
-    return {
-      enabled: map.get('onlineStoreEnabled') !== 'false', // explicit false disables storefront banner/checkout
-      currency: 'ETB' as const, // Online Store is strictly ETB only
-      defaultDeliveryFee: map.get('onlineDefaultDeliveryFee') || '0',
-      reservationMinutes: Number(map.get('onlineReservationMinutes') || 30),
-      bankTransferExpiryHours: Number(map.get('onlineBankTransferExpiryHours') || 24),
-      bankTransferInstructions:
-        (map.get('onlineBankTransferInstructions') || '').trim() || fallbackInstructions,
-    };
+    try {
+      const rows = await this.prisma.setting.findMany({
+        where: {
+          key: {
+            in: [
+              'onlineStoreEnabled',
+              'onlineCurrency',
+              'onlineDefaultDeliveryFee',
+              'onlineReservationMinutes',
+              'onlineBankTransferExpiryHours',
+              'onlineBankTransferInstructions',
+            ],
+          },
+        },
+      });
+      const map = new Map(rows.map((r) => [r.key, r.value]));
+      return {
+        enabled: isOnlineStoreEnabledValue(map.get('onlineStoreEnabled')),
+        currency: 'ETB' as const, // Online Store is strictly ETB only
+        defaultDeliveryFee: map.get('onlineDefaultDeliveryFee') || '0',
+        reservationMinutes: Number(map.get('onlineReservationMinutes') || 30),
+        bankTransferExpiryHours: Number(map.get('onlineBankTransferExpiryHours') || 24),
+        bankTransferInstructions:
+          (map.get('onlineBankTransferInstructions') || '').trim() || fallbackInstructions,
+      };
+    } catch {
+      return {
+        enabled: false,
+        currency: 'ETB' as const,
+        defaultDeliveryFee: '0',
+        reservationMinutes: 30,
+        bankTransferExpiryHours: 24,
+        bankTransferInstructions: fallbackInstructions,
+      };
+    }
   }
 
   async getMeta() {
@@ -95,6 +110,7 @@ export class StorefrontCatalogService {
    * wholesalePrice, supplier info, or internal notes.
    */
   async listProducts(query: StoreCatalogQuery) {
+    await assertOnlineStoreEnabled(this.prisma);
     const page = Math.max(1, Number(query.page ?? 1));
     const limit = Math.min(48, Math.max(1, Number(query.limit ?? 12)));
     const onlineWarehouseIds = await this.getOnlineWarehouseIds();
@@ -256,6 +272,7 @@ export class StorefrontCatalogService {
   }
 
   async getProductDetail(slugOrId: string) {
+    await assertOnlineStoreEnabled(this.prisma);
     const onlineWarehouseIds = await this.getOnlineWarehouseIds();
     const product = await this.prisma.product.findFirst({
       where: {

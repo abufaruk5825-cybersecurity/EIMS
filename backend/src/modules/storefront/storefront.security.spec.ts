@@ -6,7 +6,10 @@ const Decimal = Prisma.Decimal;
 import { createHmac } from 'crypto';
 import { CustomerJwtStrategy, CustomerPayload } from './customer-jwt.strategy';
 import { StorefrontCatalogService } from './storefront-catalog.service';
+import { StoreCartService } from './store-cart.service';
+import { StoreOrdersController } from './store-orders.controller';
 import { StoreOrdersService } from './store-orders.service';
+import { isOnlineStoreEnabledValue } from './store-enabled.util';
 import * as seqUtil from '../../common/utils/sequence.util';
 
 describe('Online Storefront Security & Integrity', () => {
@@ -60,6 +63,7 @@ describe('Online Storefront Security & Integrity', () => {
     it('never queries costPrice or wholesalePrice on public catalog listing', async () => {
       const findMany = jest.fn().mockResolvedValue([]);
       const prisma = {
+        setting: { findUnique: jest.fn().mockResolvedValue({ value: 'true' }) },
         warehouse: { findMany: jest.fn().mockResolvedValue([{ id: 'wh-online' }]) },
         product: { findMany },
       } as never;
@@ -298,6 +302,295 @@ describe('Online Storefront Security & Integrity', () => {
       await expect(svc2.handleChapaWebhook(raw, validSig, { tx_ref: 'ONL-1-ABCD' })).rejects.toThrow(
         'Payment not found',
       );
+    });
+
+    it('rejects Chapa webhook when rawBody is missing or empty (never falls back to JSON.stringify)', () => {
+      const { service } = makeService();
+      const controller = new StoreOrdersController(service);
+      const fakeReqMissing = { headers: {} } as never;
+      const fakeReqEmpty = { headers: {}, rawBody: Buffer.alloc(0) } as never;
+      expect(() =>
+        controller.chapaWebhook(fakeReqMissing, 'sig', undefined, { tx_ref: 'ONL-1' }),
+      ).toThrow(BadRequestException);
+      expect(() =>
+        controller.chapaWebhook(fakeReqEmpty, 'sig', undefined, { tx_ref: 'ONL-1' }),
+      ).toThrow(BadRequestException);
+    });
+
+    it('handles Chapa verify timeout safely without marking payment paid', async () => {
+      const raw = JSON.stringify({ tx_ref: 'ONL-1-TO' });
+      const validSig = createHmac('sha256', 'chapa-webhook-test').update(raw).digest('hex');
+      const tx = {
+        onlinePayment: { updateMany: jest.fn() },
+        onlineOrder: { updateMany: jest.fn(), update: jest.fn() },
+        onlineOrderStatusHistory: { create: jest.fn() },
+      };
+      const { service } = makeService({
+        prisma: {
+          onlinePayment: {
+            findUnique: jest.fn().mockResolvedValue({
+              id: 'pay-1',
+              orderId: 'ord-1',
+              providerTxRef: 'ONL-1-TO',
+              status: 'UNPAID',
+              providerEventId: null,
+              amount: '1500.00',
+              currency: 'ETB',
+              order: { id: 'ord-1', status: 'PENDING_PAYMENT' },
+            }),
+          },
+          $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
+        },
+      });
+      const timeoutErr = new Error('timed out');
+      timeoutErr.name = 'TimeoutError';
+      jest.spyOn(global, 'fetch').mockRejectedValueOnce(timeoutErr);
+
+      await expect(service.handleChapaWebhook(raw, validSig, { tx_ref: 'ONL-1-TO' })).rejects.toThrow(
+        ServiceUnavailableException,
+      );
+      expect(tx.onlinePayment.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('handles Chapa non-JSON 502 response safely', async () => {
+      const raw = JSON.stringify({ tx_ref: 'ONL-1-BADJSON' });
+      const validSig = createHmac('sha256', 'chapa-webhook-test').update(raw).digest('hex');
+      const { service } = makeService({
+        prisma: {
+          onlinePayment: {
+            findUnique: jest.fn().mockResolvedValue({
+              id: 'pay-1',
+              orderId: 'ord-1',
+              providerTxRef: 'ONL-1-BADJSON',
+              status: 'UNPAID',
+              providerEventId: null,
+              amount: '1500.00',
+              currency: 'ETB',
+              order: { id: 'ord-1', status: 'PENDING_PAYMENT' },
+            }),
+          },
+        },
+      });
+      jest.spyOn(global, 'fetch').mockResolvedValueOnce({
+        ok: false,
+        status: 502,
+        text: jest.fn().mockResolvedValue('<html>Bad Gateway</html>'),
+      } as unknown as Response);
+
+      await expect(service.handleChapaWebhook(raw, validSig, { tx_ref: 'ONL-1-BADJSON' })).rejects.toThrow(
+        ServiceUnavailableException,
+      );
+    });
+
+    it.each([
+      ['mismatched tx_ref', { status: 'success', tx_ref: 'OTHER-REF', amount: '1500.00', currency: 'ETB' }],
+      ['mismatched currency', { status: 'success', tx_ref: 'ONL-1-CHK', amount: '1500.00', currency: 'USD' }],
+      ['mismatched amount', { status: 'success', tx_ref: 'ONL-1-CHK', amount: '1499.99', currency: 'ETB' }],
+    ])('rejects Chapa webhook with %s', async (_label, verifiedData) => {
+      const raw = JSON.stringify({ tx_ref: 'ONL-1-CHK' });
+      const validSig = createHmac('sha256', 'chapa-webhook-test').update(raw).digest('hex');
+      const tx = { onlinePayment: { updateMany: jest.fn() } };
+      const { service } = makeService({
+        prisma: {
+          onlinePayment: {
+            findUnique: jest.fn().mockResolvedValue({
+              id: 'pay-1',
+              orderId: 'ord-1',
+              providerTxRef: 'ONL-1-CHK',
+              status: 'UNPAID',
+              providerEventId: null,
+              amount: '1500.00',
+              currency: 'ETB',
+              order: { id: 'ord-1', status: 'PENDING_PAYMENT' },
+            }),
+          },
+          $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
+        },
+      });
+      jest.spyOn(global, 'fetch').mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: jest.fn().mockResolvedValue(JSON.stringify({ status: 'success', data: verifiedData })),
+      } as unknown as Response);
+
+      await expect(service.handleChapaWebhook(raw, validSig, { tx_ref: 'ONL-1-CHK' })).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(tx.onlinePayment.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('handles concurrent duplicate Chapa webhooks atomically (single status history entry)', async () => {
+      const raw = JSON.stringify({ id: 'evt-1', tx_ref: 'ONL-1-CONC' });
+      const validSig = createHmac('sha256', 'chapa-webhook-test').update(raw).digest('hex');
+      let claimed = false;
+      const statusHistoryCreate = jest.fn().mockResolvedValue({ id: 'hist-1' });
+      const tx = {
+        onlinePayment: {
+          updateMany: jest.fn(async () => {
+            if (claimed) return { count: 0 };
+            claimed = true;
+            return { count: 1 };
+          }),
+        },
+        onlineOrder: {
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+          update: jest.fn(),
+        },
+        onlineOrderStatusHistory: { create: statusHistoryCreate },
+      };
+      const { service } = makeService({
+        prisma: {
+          onlinePayment: {
+            findUnique: jest.fn().mockResolvedValue({
+              id: 'pay-1',
+              orderId: 'ord-1',
+              providerTxRef: 'ONL-1-CONC',
+              status: 'UNPAID',
+              providerEventId: null,
+              amount: '1500.00',
+              currency: 'ETB',
+              order: { id: 'ord-1', status: 'PENDING_PAYMENT' },
+            }),
+          },
+          $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
+        },
+      });
+      jest.spyOn(global, 'fetch').mockImplementation(async () => ({
+        ok: true,
+        status: 200,
+        text: jest.fn().mockResolvedValue(
+          JSON.stringify({
+            status: 'success',
+            data: { status: 'success', tx_ref: 'ONL-1-CONC', amount: '1500.00', currency: 'ETB' },
+          }),
+        ),
+      }) as unknown as Response);
+
+      const [r1, r2] = await Promise.all([
+        service.handleChapaWebhook(raw, validSig, { id: 'evt-1', tx_ref: 'ONL-1-CONC' }),
+        service.handleChapaWebhook(raw, validSig, { id: 'evt-1', tx_ref: 'ONL-1-CONC' }),
+      ]);
+
+      expect([r1, r2]).toContainEqual({ ok: true, status: 'PAID' });
+      expect([r1, r2]).toContainEqual({ ok: true, idempotent: true });
+      expect(statusHistoryCreate).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects initiateChapaPayment when Online Store is disabled or Chapa times out', async () => {
+      const { service: disabledSvc } = makeService({
+        prisma: { setting: { findUnique: jest.fn().mockResolvedValue(null) } },
+      });
+      await expect(disabledSvc.initiateChapaPayment('ONL-1', 'CODE')).rejects.toThrow(
+        ServiceUnavailableException,
+      );
+
+      const { service: timeoutSvc } = makeService({
+        prisma: {
+          setting: { findUnique: jest.fn().mockResolvedValue({ value: 'true' }) },
+          onlineOrder: {
+            findFirst: jest.fn().mockResolvedValue({
+              orderNumber: 'ONL-1',
+              trackingCode: 'CODE',
+              paymentStatus: 'UNPAID',
+              currency: 'ETB',
+              total: '1000.00',
+              customer: { name: 'Abebe Kebede', email: 'a@example.com', phone: '+251911000000' },
+              payments: [{ providerTxRef: 'ONL-1-TX', currency: 'ETB' }],
+            }),
+          },
+        },
+      });
+      const timeoutErr = new Error('timed out');
+      timeoutErr.name = 'TimeoutError';
+      jest.spyOn(global, 'fetch').mockRejectedValueOnce(timeoutErr);
+
+      await expect(timeoutSvc.initiateChapaPayment('ONL-1', 'CODE')).rejects.toThrow(
+        ServiceUnavailableException,
+      );
+    });
+  });
+
+  describe('Online Store fail-closed enforcement (P1-B)', () => {
+    it.each([
+      ['true', true],
+      [' TRUE ', true],
+      ['false', false],
+      ['FALSE', false],
+      ['', false],
+      ['0', false],
+      ['1', false],
+      ['yes', false],
+      [undefined, false],
+      [null, false],
+      [true, false],
+    ])('isOnlineStoreEnabledValue(%p) === %p', (raw, expected) => {
+      expect(isOnlineStoreEnabledValue(raw)).toBe(expected);
+    });
+
+    it.each([
+      ['missing row', null],
+      ['empty string', { value: '' }],
+      ['FALSE', { value: 'FALSE' }],
+      ['0', { value: '0' }],
+    ])('blocks catalog listing, product detail, and cart writes when setting is %s', async (_label, settingRow) => {
+      const prisma = {
+        setting: {
+          findUnique: jest.fn().mockResolvedValue(settingRow),
+          findMany: jest.fn().mockResolvedValue(settingRow ? [{ key: 'onlineStoreEnabled', value: settingRow.value }] : []),
+        },
+        category: { findMany: jest.fn().mockResolvedValue([]) },
+        brand: { findMany: jest.fn().mockResolvedValue([]) },
+        warehouse: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]) },
+        product: { findMany: jest.fn(), findFirst: jest.fn() },
+        onlineCart: { findUnique: jest.fn() },
+      } as never;
+      const cfg = { get: jest.fn() } as unknown as ConfigService;
+
+      const catalog = new StorefrontCatalogService(prisma, cfg);
+      const cart = new StoreCartService(prisma);
+
+      const meta = await catalog.getMeta();
+      expect(meta.store.enabled).toBe(false);
+      await expect(catalog.listProducts({})).rejects.toThrow(ServiceUnavailableException);
+      await expect(catalog.getProductDetail('sample')).rejects.toThrow(ServiceUnavailableException);
+      await expect(cart.addOrUpdateItem('var-1', '1')).rejects.toThrow(ServiceUnavailableException);
+      await expect(cart.getCart()).resolves.toEqual({
+        items: [],
+        itemCount: 0,
+        subtotal: '0.00',
+        hasStockIssues: false,
+      });
+    });
+
+    it('fails closed on settings database errors across metadata, catalog, cart, and checkout', async () => {
+      const dbErr = new Error('connection refused');
+      const prisma = {
+        setting: {
+          findUnique: jest.fn().mockRejectedValue(dbErr),
+          findMany: jest.fn().mockRejectedValue(dbErr),
+        },
+        category: { findMany: jest.fn().mockResolvedValue([]) },
+        brand: { findMany: jest.fn().mockResolvedValue([]) },
+        warehouse: { count: jest.fn().mockResolvedValue(0) },
+        onlineOrder: { findUnique: jest.fn().mockResolvedValue(null) },
+      } as never;
+      const cfg = { get: jest.fn() } as unknown as ConfigService;
+      const audit = { log: jest.fn() } as never;
+
+      const catalog = new StorefrontCatalogService(prisma, cfg);
+      const cart = new StoreCartService(prisma);
+      const orders = new StoreOrdersService(prisma, cfg, audit);
+
+      const meta = await catalog.getMeta();
+      expect(meta.store.enabled).toBe(false);
+      await expect(catalog.listProducts({})).rejects.toThrow(ServiceUnavailableException);
+      await expect(cart.addOrUpdateItem('var-1', '1')).rejects.toThrow(ServiceUnavailableException);
+      await expect(
+        orders.checkout(
+          { deliveryMethod: 'STORE_PICKUP', paymentMethod: 'CASH_ON_DELIVERY', items: [{ variantId: 'v1', quantity: '1' }] },
+          'idem-key-123456',
+        ),
+      ).rejects.toThrow(ServiceUnavailableException);
     });
   });
 });

@@ -52,7 +52,9 @@ services:
   # Invoke intentionally after taking a backup:
   #   docker compose --profile migrate run --rm migrate
   migrate:
-    build: ./backend
+    build:
+      context: ./backend
+      target: migrator
     profiles:
       - migrate
     restart: "no"
@@ -83,7 +85,9 @@ services:
         max-file: "3"
 
   backend:
-    build: ./backend
+    build:
+      context: ./backend
+      target: runner
     restart: unless-stopped
     read_only: true
     tmpfs:
