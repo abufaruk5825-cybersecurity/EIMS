@@ -20,7 +20,22 @@ FROM deps AS builder
 WORKDIR /app
 COPY tsconfig*.json nest-cli.json ./
 COPY src ./src
-RUN DATABASE_URL="postgresql://build:build@127.0.0.1:5432/build" npx prisma generate && npm run build && npm prune --omit=dev
+# @prisma/client declares prisma as peerOptional, so npm prune --omit=dev retains the CLI tree.
+# Remove Prisma CLI and CLI-only packages from the runtime image while keeping @prisma/client,
+# @prisma/client-runtime-utils, @prisma/adapter-pg, @prisma/driver-adapter-utils, and @prisma/debug.
+RUN DATABASE_URL="postgresql://build:build@127.0.0.1:5432/build" npx prisma generate && npm run build && npm prune --omit=dev \
+  && rm -rf \
+    node_modules/.bin/prisma \
+    node_modules/prisma \
+    node_modules/@prisma/config \
+    node_modules/@prisma/dev \
+    node_modules/@prisma/engines \
+    node_modules/@prisma/engines-version \
+    node_modules/@prisma/fetch-engine \
+    node_modules/@prisma/get-platform \
+    node_modules/@prisma/query-plan-executor \
+    node_modules/@prisma/streams-local \
+    node_modules/@prisma/studio-core
 
 # Lean production runtime image — NO Prisma CLI and NO devDependencies.
 FROM node:22-alpine AS runner

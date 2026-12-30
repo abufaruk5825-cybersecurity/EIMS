@@ -232,6 +232,7 @@ jobs:
       - name: Build backend runtime image and verify Prisma CLI is excluded
         run: |
           docker build --target runner -t eims-backend:ci ./backend
-          docker run --rm --entrypoint sh eims-backend:ci -c "test ! -e /app/node_modules/.bin/prisma"
+          docker run --rm --entrypoint sh eims-backend:ci -c "test ! -e /app/node_modules/.bin/prisma && test ! -L /app/node_modules/.bin/prisma && test ! -e /app/node_modules/prisma && test ! -e /app/node_modules/@prisma/config"
+          docker run --rm --entrypoint node eims-backend:ci -e "const { PrismaClient } = require('./dist/generated/prisma/client.js'); const { PrismaPg } = require('@prisma/adapter-pg'); require('pg'); require('argon2'); if (typeof PrismaClient !== 'function' || typeof PrismaPg !== 'function') process.exit(1); console.log('RUNNER_PRISMA_CLIENT_OK');"
       - name: Build frontend image
         run: docker build -t eims-frontend:ci ./frontend
