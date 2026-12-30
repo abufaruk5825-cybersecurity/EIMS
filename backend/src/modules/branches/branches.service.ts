@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, BadRequestException, ForbiddenException 
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 import { UserPayload } from '../../common/types/user-payload.type';
+import { assertBranchAccess } from '../../common/utils/branch-scope.util';
 import {
   CreateBranchDto,
   UpdateBranchDto,
@@ -42,7 +43,8 @@ export class BranchesService {
     });
   }
 
-  async findOneBranch(id: string) {
+  async findOneBranch(id: string, actor?: UserPayload) {
+    assertBranchAccess(actor, id, 'branch');
     const branch = await this.prisma.branch.findUnique({
       where: { id },
       include: {

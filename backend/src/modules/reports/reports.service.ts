@@ -9,7 +9,7 @@
  * snapshots fall back to variant.costPrice (retail) or are excluded (wholesale).
  * Labelled "estimate" in all responses until OD-005 costing method is confirmed.
  */
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -17,6 +17,11 @@ type Decimal = Prisma.Decimal;
 const Decimal = Prisma.Decimal;
 import { buildMeta } from '../../common/dto/pagination.dto';
 import { UserPayload } from '../../common/types/user-payload.type';
+import {
+  assertBranchAccess,
+  branchIdWhere,
+  resolveScopedBranchIds,
+} from '../../common/utils/branch-scope.util';
 import { sumByCurrency } from '../../common/utils/currency.util';
 import {
   SalesReportFilterDto,
@@ -49,19 +54,44 @@ export class ReportsService {
     };
   }
 
+  private async resolveWarehouseScope(
+    actor: UserPayload | undefined,
+    warehouseId?: string,
+  ): Promise<{ warehouseId?: string; warehouse?: { branchId: string | { in: string[] } } }> {
+    const scopedBranchIds = resolveScopedBranchIds(actor);
+    if (warehouseId) {
+      if (scopedBranchIds) {
+        const wh = await this.prisma.warehouse.findUnique({
+          where: { id: warehouseId },
+          select: { branchId: true },
+        });
+        if (!wh) throw new NotFoundException('Warehouse not found');
+        assertBranchAccess(actor, wh.branchId, 'warehouse');
+      }
+      return { warehouseId };
+    }
+    if (!scopedBranchIds) return {};
+    return {
+      warehouse: {
+        branchId: scopedBranchIds.length === 1 ? scopedBranchIds[0] : { in: scopedBranchIds },
+      },
+    };
+  }
+
   // ─────────────────────────────────────────────────────────────────────────
   // 1. RETAIL SALES REPORT
   //    Formula: revenue = SUM(sale_items.lineTotal) for COMPLETED sales
   //    Filters: branchId, cashierId, categoryId, customerId, date range
   // ─────────────────────────────────────────────────────────────────────────
 
-  async salesReport(filter: SalesReportFilterDto) {
+  async salesReport(filter: SalesReportFilterDto, actor?: UserPayload) {
     const page = filter.page ?? 1;
     const limit = filter.limit ?? 50;
+    const bWhere = branchIdWhere(actor, filter.branchId);
 
     const where = {
       status: 'COMPLETED' as const,
-      ...(filter.branchId ? { branchId: filter.branchId } : {}),
+      ...bWhere,
       ...(filter.cashierId ? { cashierId: filter.cashierId } : {}),
       ...(filter.customerId ? { customerId: filter.customerId } : {}),
       ...(filter.categoryId
@@ -205,9 +235,10 @@ export class ReportsService {
   //    Filters: branchId, customerId, status, date range
   // ─────────────────────────────────────────────────────────────────────────
 
-  async wholesaleReport(filter: WholesaleReportFilterDto) {
+  async wholesaleReport(filter: WholesaleReportFilterDto, actor?: UserPayload) {
     const page = filter.page ?? 1;
     const limit = filter.limit ?? 50;
+    const bWhere = branchIdWhere(actor, filter.branchId);
 
     const where = {
       status: { not: 'VOIDED' as const },
@@ -216,9 +247,7 @@ export class ReportsService {
       ...(this.dateRange(filter.from, filter.to)
         ? { issuedAt: this.dateRange(filter.from, filter.to) }
         : {}),
-      ...(filter.branchId
-        ? { order: { branchId: filter.branchId } }
-        : {}),
+      ...(bWhere.branchId ? { order: { branchId: bWhere.branchId } } : {}),
     };
 
     const [total, invoices] = await this.prisma.$transaction([
@@ -327,12 +356,13 @@ export class ReportsService {
   //    Filters: branchId, technicianId, status, date range
   // ─────────────────────────────────────────────────────────────────────────
 
-  async repairReport(filter: RepairReportFilterDto) {
+  async repairReport(filter: RepairReportFilterDto, actor?: UserPayload) {
     const page = filter.page ?? 1;
     const limit = filter.limit ?? 50;
+    const bWhere = branchIdWhere(actor, filter.branchId);
 
     const where = {
-      ...(filter.branchId ? { branchId: filter.branchId } : {}),
+      ...bWhere,
       ...(filter.technicianId ? { technicianId: filter.technicianId } : {}),
       ...(filter.status ? { status: filter.status as never } : {}),
       ...(this.dateRange(filter.from, filter.to)
@@ -520,13 +550,14 @@ export class ReportsService {
   //    Filters: supplierId, branchId, status, date range
   // ─────────────────────────────────────────────────────────────────────────
 
-  async purchaseReport(filter: PurchaseReportFilterDto) {
+  async purchaseReport(filter: PurchaseReportFilterDto, actor?: UserPayload) {
     const page = filter.page ?? 1;
     const limit = filter.limit ?? 50;
+    const bWhere = branchIdWhere(actor, filter.branchId);
 
     const where = {
       ...(filter.supplierId ? { supplierId: filter.supplierId } : {}),
-      ...(filter.branchId ? { branchId: filter.branchId } : {}),
+      ...bWhere,
       ...(filter.status ? { status: filter.status as never } : {}),
       ...(this.dateRange(filter.from, filter.to)
         ? { createdAt: this.dateRange(filter.from, filter.to) }
@@ -657,12 +688,13 @@ export class ReportsService {
   //    Filters: warehouseId, categoryId, lowStockOnly
   // ─────────────────────────────────────────────────────────────────────────
 
-  async inventoryValuationReport(filter: InventoryReportFilterDto) {
+  async inventoryValuationReport(filter: InventoryReportFilterDto, actor?: UserPayload) {
     const page = filter.page ?? 1;
     const limit = filter.limit ?? 100;
+    const whScope = await this.resolveWarehouseScope(actor, filter.warehouseId);
 
     const where = {
-      ...(filter.warehouseId ? { warehouseId: filter.warehouseId } : {}),
+      ...whScope,
       ...(filter.categoryId
         ? { variant: { product: { categoryId: filter.categoryId } } }
         : {}),
@@ -793,13 +825,14 @@ export class ReportsService {
   //    All ledger entries, filterable by variant/warehouse/type/date
   // ─────────────────────────────────────────────────────────────────────────
 
-  async stockMovementReport(filter: StockMovementReportFilterDto) {
+  async stockMovementReport(filter: StockMovementReportFilterDto, actor?: UserPayload) {
     const page = filter.page ?? 1;
     const limit = filter.limit ?? 100;
+    const whScope = await this.resolveWarehouseScope(actor, filter.warehouseId);
 
     const where = {
       ...(filter.variantId ? { variantId: filter.variantId } : {}),
-      ...(filter.warehouseId ? { warehouseId: filter.warehouseId } : {}),
+      ...whScope,
       ...(filter.movementType ? { movementType: filter.movementType as never } : {}),
       ...(filter.sourceType ? { sourceType: filter.sourceType } : {}),
       ...(this.dateRange(filter.from, filter.to)
@@ -838,9 +871,10 @@ export class ReportsService {
   //    Shows customer activity: total sales revenue, outstanding wholesale balance
   // ─────────────────────────────────────────────────────────────────────────
 
-  async customerReport(filter: CustomerReportFilterDto) {
+  async customerReport(filter: CustomerReportFilterDto, actor?: UserPayload) {
     const page = filter.page ?? 1;
     const limit = filter.limit ?? 50;
+    const bWhere = branchIdWhere(actor);
 
     const where = {
       isActive: true,
@@ -872,13 +906,14 @@ export class ReportsService {
       customers.map(async (c) => {
         const [retailSales, wholesaleOutstanding] = await Promise.all([
           this.prisma.sale.findMany({
-            where: { customerId: c.id, status: 'COMPLETED' },
+            where: { customerId: c.id, status: 'COMPLETED', ...bWhere },
             select: { total: true, currency: true },
           }),
           this.prisma.wholesaleInvoice.findMany({
             where: {
               customerId: c.id,
               status: { in: ['ISSUED', 'PARTIALLY_PAID', 'OVERDUE'] },
+              ...(bWhere.branchId ? { order: { branchId: bWhere.branchId } } : {}),
             },
             select: {
               total: true,
@@ -958,9 +993,10 @@ export class ReportsService {
   //    Shows supplier activity: total POs, received value, outstanding payables
   // ─────────────────────────────────────────────────────────────────────────
 
-  async supplierReport(filter: SupplierReportFilterDto) {
+  async supplierReport(filter: SupplierReportFilterDto, actor?: UserPayload) {
     const page = filter.page ?? 1;
     const limit = filter.limit ?? 50;
+    const bWhere = branchIdWhere(actor);
 
     const [total, suppliers] = await this.prisma.$transaction([
       this.prisma.supplier.count({ where: { isActive: true } }),
@@ -979,7 +1015,11 @@ export class ReportsService {
     const enriched = await Promise.all(
       suppliers.map(async (s) => {
         const payables = await this.prisma.supplierInvoice.findMany({
-          where: { supplierId: s.id, status: { in: ['UNPAID', 'PARTIAL'] } },
+          where: {
+            supplierId: s.id,
+            status: { in: ['UNPAID', 'PARTIAL'] },
+            ...(bWhere.branchId ? { purchaseOrder: { branchId: bWhere.branchId } } : {}),
+          },
           select: { amount: true, paidAmount: true, currency: true },
         });
 
@@ -1047,8 +1087,14 @@ export class ReportsService {
   //    by currency (ETB / USD / UNSPECIFIED). Never sums or subtracts across currencies.
   // ─────────────────────────────────────────────────────────────────────────
 
-  async profitabilityReport(from?: string, to?: string, branchId?: string) {
+  async profitabilityReport(
+    from?: string,
+    to?: string,
+    branchId?: string,
+    actor?: UserPayload,
+  ) {
     const dateFilter = this.dateRange(from, to);
+    const bWhere = branchIdWhere(actor, branchId);
 
     const [
       retailSales,
@@ -1060,7 +1106,7 @@ export class ReportsService {
         where: {
           status: 'COMPLETED',
           ...(dateFilter ? { completedAt: dateFilter } : {}),
-          ...(branchId ? { branchId } : {}),
+          ...bWhere,
         },
         include: {
           items: { include: { variant: { select: { costPrice: true, costCurrency: true } } } },
@@ -1070,7 +1116,7 @@ export class ReportsService {
         where: {
           status: { not: 'VOIDED' },
           ...(dateFilter ? { issuedAt: dateFilter } : {}),
-          ...(branchId ? { order: { branchId } } : {}),
+          ...(bWhere.branchId ? { order: { branchId: bWhere.branchId } } : {}),
         },
         include: {
           items: true,
@@ -1081,7 +1127,7 @@ export class ReportsService {
         where: {
           status: { not: 'VOIDED' },
           ...(dateFilter ? { issuedAt: dateFilter } : {}),
-          ...(branchId ? { repairJob: { branchId } } : {}),
+          ...(bWhere.branchId ? { repairJob: { branchId: bWhere.branchId } } : {}),
         },
         select: {
           total: true,
@@ -1095,7 +1141,7 @@ export class ReportsService {
         where: {
           movementType: 'CONSUMPTION',
           ...(dateFilter ? { recordedAt: dateFilter } : {}),
-          ...(branchId ? { repairJob: { branchId } } : {}),
+          ...(bWhere.branchId ? { repairJob: { branchId: bWhere.branchId } } : {}),
         },
         select: {
           quantity: true,
@@ -1298,14 +1344,21 @@ export class ReportsService {
   //     Wholesale receivables + supplier payables separated strictly by currency
   // ─────────────────────────────────────────────────────────────────────────
 
-  async paymentBalancesReport(from?: string, to?: string) {
+  async paymentBalancesReport(
+    from?: string,
+    to?: string,
+    branchId?: string,
+    actor?: UserPayload,
+  ) {
     const dateFilter = this.dateRange(from, to);
+    const bWhere = branchIdWhere(actor, branchId);
 
     const [receivables, payables] = await Promise.all([
       this.prisma.wholesaleInvoice.findMany({
         where: {
           status: { in: ['ISSUED', 'PARTIALLY_PAID', 'OVERDUE'] },
           ...(dateFilter ? { issuedAt: dateFilter } : {}),
+          ...(bWhere.branchId ? { order: { branchId: bWhere.branchId } } : {}),
         },
         include: {
           order: { select: { currency: true, customer: { select: { name: true } } } },
@@ -1317,6 +1370,7 @@ export class ReportsService {
         where: {
           status: { in: ['UNPAID', 'PARTIAL'] },
           ...(dateFilter ? { createdAt: dateFilter } : {}),
+          ...(bWhere.branchId ? { purchaseOrder: { branchId: bWhere.branchId } } : {}),
         },
         include: {
           supplier: { select: { name: true } },
