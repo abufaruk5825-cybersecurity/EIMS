@@ -40,6 +40,7 @@ describe('UsersService', () => {
       refreshToken: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
       userRole: {
         findMany: jest.fn().mockResolvedValue([]),
+        count: jest.fn().mockResolvedValue(1),
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         createMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
@@ -192,5 +193,43 @@ describe('UsersService', () => {
     prisma.$transaction.mockResolvedValue([3, []]);
     const result = await service.findAll({ page: 1, limit: 20 } as PaginationDto);
     expect(result.meta).toMatchObject({ total: 3, totalPages: 1 });
+  });
+
+  it('prevents deactivating the last active ADMIN account (AUD-12)', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'last-admin',
+      email: 'admin2@eims.local',
+      userRoles: [{ role: { name: 'ADMIN' } }],
+    });
+    prisma.userRole.count.mockResolvedValue(0);
+
+    await expect(service.deactivate('last-admin', actor)).rejects.toThrow(
+      BadRequestException,
+    );
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('prevents stripping ADMIN role from the last active ADMIN account (AUD-12)', async () => {
+    prisma.user.findUnique.mockResolvedValue({ id: 'last-admin', email: 'admin2@eims.local' });
+    prisma.role.findMany.mockResolvedValue([{ id: 'role-1', name: 'CASHIER' }]);
+    prisma.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => {
+      const tx = {
+        userRole: {
+          findMany: jest.fn().mockResolvedValue([{ roleId: 'role-admin' }]),
+          count: jest.fn().mockResolvedValue(0),
+          deleteMany: jest.fn(),
+          createMany: jest.fn(),
+        },
+        role: {
+          findFirst: jest.fn().mockResolvedValue({ id: 'role-admin' }),
+        },
+        user: { findUnique: jest.fn() },
+      };
+      return fn(tx);
+    });
+
+    await expect(
+      service.assignRoles('last-admin', ['CASHIER'], actor),
+    ).rejects.toThrow(BadRequestException);
   });
 });

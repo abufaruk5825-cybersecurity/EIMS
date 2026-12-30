@@ -170,10 +170,27 @@ export class UsersService {
   }
 
   async deactivate(id: string, actor: UserPayload) {
-    const user = await this.prisma.user.findUnique({ where: { id } });
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+      include: { userRoles: { include: { role: { select: { name: true } } } } },
+    });
     if (!user) throw new NotFoundException('User not found');
     if (id === actor.sub) {
       throw new BadRequestException('You cannot deactivate your own account');
+    }
+    const isAdmin = (user.userRoles ?? []).some((ur) => ur.role.name === 'ADMIN');
+    if (isAdmin) {
+      const otherActiveAdmins = await this.prisma.userRole.count({
+        where: {
+          role: { name: 'ADMIN' },
+          user: { isActive: true, id: { not: id } },
+        },
+      });
+      if (otherActiveAdmins === 0) {
+        throw new BadRequestException(
+          'Cannot deactivate the last active ADMIN account',
+        );
+      }
     }
 
     await this.prisma.$transaction([
@@ -245,6 +262,26 @@ export class UsersService {
       const toAdd = roles.filter((r) => !existingIds.has(r.id));
       const keepIds = new Set(roles.map((r) => r.id));
       const toRemove = [...existingIds].filter((rid) => !keepIds.has(rid));
+
+      if (toRemove.length > 0 && !roleNames.includes('ADMIN')) {
+        const removingAdmin = await tx.role.findFirst({
+          where: { id: { in: toRemove }, name: 'ADMIN' },
+          select: { id: true },
+        });
+        if (removingAdmin) {
+          const otherActiveAdmins = await tx.userRole.count({
+            where: {
+              role: { name: 'ADMIN' },
+              user: { isActive: true, id: { not: id } },
+            },
+          });
+          if (otherActiveAdmins === 0) {
+            throw new BadRequestException(
+              'Cannot remove the ADMIN role from the last active ADMIN account',
+            );
+          }
+        }
+      }
 
       if (toRemove.length > 0) {
         await tx.userRole.deleteMany({

@@ -1,12 +1,13 @@
 import {
   IsString,
   IsOptional,
-  IsNumber,
+  IsInt,
   IsArray,
   ValidateNested,
   Matches,
   MaxLength,
   Min,
+  Max,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
@@ -102,15 +103,16 @@ export class StockMovementFilterDto {
   @ApiPropertyOptional({ default: 1 })
   @IsOptional()
   @Type(() => Number)
-  @IsNumber()
+  @IsInt()
   @Min(1)
   page?: number;
 
-  @ApiPropertyOptional({ default: 50 })
+  @ApiPropertyOptional({ default: 50, maximum: 500 })
   @IsOptional()
   @Type(() => Number)
-  @IsNumber()
+  @IsInt()
   @Min(1)
+  @Max(500)
   limit?: number;
 }
 

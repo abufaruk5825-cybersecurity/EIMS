@@ -19,7 +19,10 @@ import {
   UploadedImageFile,
   validateAndSaveProductImage,
 } from './product-image.util';
-import { RequirePermission } from '../../common/decorators/require-permission.decorator';
+import {
+  RequirePermission,
+  RequireAnyPermission,
+} from '../../common/decorators/require-permission.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { UserPayload } from '../../common/types/user-payload.type';
 import { ProductListQueryDto, VariantListQueryDto } from '../../common/dto/list-query.dto';
@@ -192,6 +195,7 @@ export class ProductsController {
   // ── Product image upload ──────────────────────────────────────────────────
 
   @Post('upload-image')
+  @RequireAnyPermission('products:create', 'products:edit')
   @ApiBearerAuth()
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Upload a product image (PNG, JPG, JPEG, WEBP — max 5 MB)' })
@@ -203,20 +207,7 @@ export class ProductsController {
       },
     }),
   )
-  uploadImage(
-    @UploadedFile() file: UploadedImageFile,
-    @CurrentUser() actor: UserPayload,
-  ) {
-    const perms = actor.permissions ?? [];
-    if (
-      !perms.includes('*') &&
-      !perms.includes('products:create') &&
-      !perms.includes('products:edit')
-    ) {
-      throw new ForbiddenException(
-        'Missing permission: products:create or products:edit',
-      );
-    }
+  uploadImage(@UploadedFile() file: UploadedImageFile) {
     return validateAndSaveProductImage(file);
   }
 
