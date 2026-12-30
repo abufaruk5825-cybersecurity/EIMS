@@ -22,8 +22,8 @@ export class PurchasingController {
   @Get()
   @RequirePermission('purchasing:read')
   @ApiOperation({ summary: 'List purchase orders (paginated, filterable)' })
-  findAll(@Query() query: PurchaseOrderListQueryDto) {
-    return this.purchasingService.findAll(query, query.supplierId, query.branchId, query.status);
+  findAll(@Query() query: PurchaseOrderListQueryDto, @CurrentUser() actor: UserPayload) {
+    return this.purchasingService.findAll(query, query.supplierId, query.branchId, query.status, actor);
   }
 
   // ── Supplier Invoices & Payments (static routes declared before :id) ─────
@@ -31,8 +31,8 @@ export class PurchasingController {
   @Get('invoices')
   @RequirePermission('purchasing:read')
   @ApiOperation({ summary: 'List supplier invoices with outstanding balances' })
-  listInvoices(@Query() query: SupplierDocListQueryDto) {
-    return this.purchasingService.listInvoices(query, query.supplierId, query.status);
+  listInvoices(@Query() query: SupplierDocListQueryDto, @CurrentUser() actor: UserPayload) {
+    return this.purchasingService.listInvoices(query, query.supplierId, query.status, actor);
   }
 
   @Post('invoices')
@@ -48,8 +48,8 @@ export class PurchasingController {
   @Get('invoices/:id')
   @RequirePermission('purchasing:read')
   @ApiOperation({ summary: 'Get supplier invoice detail and payment history' })
-  getInvoice(@Param('id') id: string) {
-    return this.purchasingService.getInvoice(id);
+  getInvoice(@Param('id') id: string, @CurrentUser() actor: UserPayload) {
+    return this.purchasingService.getInvoice(id, actor);
   }
 
   @Post('invoices/:id/payments')
@@ -68,8 +68,8 @@ export class PurchasingController {
   @Get('returns')
   @RequirePermission('purchasing:read')
   @ApiOperation({ summary: 'List supplier returns' })
-  listReturns(@Query() query: SupplierDocListQueryDto) {
-    return this.purchasingService.listReturns(query, query.supplierId, query.status);
+  listReturns(@Query() query: SupplierDocListQueryDto, @CurrentUser() actor: UserPayload) {
+    return this.purchasingService.listReturns(query, query.supplierId, query.status, actor);
   }
 
   @Post('returns')
@@ -85,8 +85,8 @@ export class PurchasingController {
   @Get('returns/:id')
   @RequirePermission('purchasing:read')
   @ApiOperation({ summary: 'Get supplier return detail' })
-  getReturn(@Param('id') id: string) {
-    return this.purchasingService.getReturn(id);
+  getReturn(@Param('id') id: string, @CurrentUser() actor: UserPayload) {
+    return this.purchasingService.getReturn(id, actor);
   }
 
   @Post('returns/:id/approve')
@@ -106,8 +106,8 @@ export class PurchasingController {
   @Get(':id')
   @RequirePermission('purchasing:read')
   @ApiOperation({ summary: 'Purchase order detail with items and receipts' })
-  findOne(@Param('id') id: string) {
-    return this.purchasingService.findOne(id);
+  findOne(@Param('id') id: string, @CurrentUser() actor: UserPayload) {
+    return this.purchasingService.findOne(id, actor);
   }
 
   @Post()

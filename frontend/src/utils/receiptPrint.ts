@@ -153,7 +153,7 @@ export function printSaleReceipt(sale: Sale): boolean {
     <div class="divider"></div>
     <div class="center muted">Thank you for your business.</div>
     <div class="actions">
-      <button class="btn" onclick="window.print()">Print / Save PDF</button>
+      <button id="eims-print-btn" type="button" class="btn">Print / Save PDF</button>
     </div>
   </div>
 </body>
@@ -162,6 +162,13 @@ export function printSaleReceipt(sale: Sale): boolean {
   win.document.open();
   win.document.write(html);
   win.document.close();
+  // Attach click listener from opener so no inline JS is needed under CSP script-src 'self'
+  const printBtn = win.document.getElementById('eims-print-btn');
+  if (printBtn) {
+    printBtn.addEventListener('click', () => {
+      win.print();
+    });
+  }
   win.focus();
   return true;
 }

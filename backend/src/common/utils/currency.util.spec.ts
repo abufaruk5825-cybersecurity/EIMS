@@ -22,7 +22,7 @@ const manager: UserPayload = {
   lastName: 'User',
   roles: ['BRANCH_MANAGER'],
   permissions: ['products:publish', 'products:edit', 'sales:create'],
-  assignedBranchIds: ['br-1'],
+  assignedBranchIds: ['br-1', 'b-1'],
   isGlobalScope: false,
 };
 

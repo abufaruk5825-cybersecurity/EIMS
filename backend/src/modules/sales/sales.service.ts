@@ -19,6 +19,7 @@ import {
   applyStockDelta,
 } from '../../common/utils/sequence.util';
 import { assertSameCurrency } from '../../common/utils/currency.util';
+import { assertBranchAccess, branchIdWhere } from '../../common/utils/branch-scope.util';
 
 @Injectable()
 export class SalesService {
@@ -30,6 +31,15 @@ export class SalesService {
   // ── Create a retail sale (atomic) ─────────────────────────────────────────
 
   async create(dto: CreateSaleDto, actor: UserPayload) {
+    assertBranchAccess(actor, dto.branchId, 'branch');
+    if (actor && !actor.isGlobalScope && dto.warehouseId && this.prisma.warehouse?.findUnique) {
+      const wh = await this.prisma.warehouse.findUnique({
+        where: { id: dto.warehouseId },
+        select: { branchId: true },
+      });
+      if (!wh) throw new NotFoundException('Warehouse not found');
+      assertBranchAccess(actor, wh.branchId, 'warehouse');
+    }
     // Pre-validate all variants exist and are active
     const variantIds = [...new Set(dto.items.map((i) => i.variantId))];
     const variants = await this.prisma.productVariant.findMany({
@@ -349,6 +359,7 @@ export class SalesService {
     customerId?: string,
     from?: string,
     to?: string,
+    actor?: UserPayload,
   ) {
     const page = pagination.page ?? 1;
     const limit = pagination.take ?? pagination.limit ?? 20;
@@ -358,7 +369,7 @@ export class SalesService {
       : undefined;
 
     const where = {
-      ...(branchId ? { branchId } : {}),
+      ...branchIdWhere(actor, branchId),
       ...(customerId ? { customerId } : {}),
       ...(from || toDate
         ? {
@@ -396,7 +407,7 @@ export class SalesService {
     return { data: sales, meta: buildMeta(total, page, limit) };
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, actor?: UserPayload) {
     const sale = await this.prisma.sale.findUnique({
       where: { id },
       include: {
@@ -409,6 +420,7 @@ export class SalesService {
       },
     });
     if (!sale) throw new NotFoundException('Sale not found');
+    assertBranchAccess(actor, sale.branchId, 'sale');
     return sale;
   }
 
@@ -421,6 +433,7 @@ export class SalesService {
     });
 
     if (!sale) throw new NotFoundException('Sale not found');
+    assertBranchAccess(actor, sale.branchId, 'sale');
     if (sale.status === 'VOIDED') {
       throw new ConflictException('Sale is already voided');
     }
@@ -500,6 +513,7 @@ export class SalesService {
     });
 
     if (!sale) throw new NotFoundException('Original sale not found');
+    assertBranchAccess(actor, sale.branchId, 'sale');
     if (sale.status === 'VOIDED') {
       throw new BadRequestException('Cannot return items from a voided sale');
     }
@@ -670,10 +684,11 @@ export class SalesService {
 
   // ── List returns ──────────────────────────────────────────────────────────
 
-  async findAllReturns(saleId?: string, branchId?: string, page = 1, limit = 20) {
+  async findAllReturns(saleId?: string, branchId?: string, page = 1, limit = 20, actor?: UserPayload) {
+    const scopedBranch = branchIdWhere(actor, branchId);
     const where = {
       ...(saleId ? { saleId } : {}),
-      ...(branchId ? { sale: { branchId } } : {}),
+      ...(scopedBranch.branchId ? { sale: { branchId: scopedBranch.branchId } } : {}),
     };
 
     const [total, returns] = await this.prisma.$transaction([

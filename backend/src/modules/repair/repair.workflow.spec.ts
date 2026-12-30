@@ -8,8 +8,8 @@ import { RepairService } from './repair.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 
-const tech = { sub: 'tech-1', email: 'tech@eims.local' } as never;
-const desk = { sub: 'desk-1', email: 'desk@eims.local' } as never;
+const tech = { sub: 'tech-1', email: 'tech@eims.local', assignedBranchIds: ['b-1'], isGlobalScope: true } as never;
+const desk = { sub: 'desk-1', email: 'desk@eims.local', assignedBranchIds: ['b-1'], isGlobalScope: true } as never;
 
 const makeJob = (overrides: Record<string, unknown> = {}) => ({
   id: 'job-1', jobNumber: 'RPR-000001',

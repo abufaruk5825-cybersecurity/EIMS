@@ -9,7 +9,7 @@ import { SalesService } from './sales.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 
-const actor = { sub: 'cashier-1', email: 'cashier@eims.local' } as never;
+const actor = { sub: 'cashier-1', email: 'cashier@eims.local', assignedBranchIds: ['b-1'], isGlobalScope: true } as never;
 
 // Reusable variant factory
 const makeVariant = (overrides: Record<string, unknown> = {}) => ({

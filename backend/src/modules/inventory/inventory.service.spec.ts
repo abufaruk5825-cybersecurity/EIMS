@@ -4,7 +4,7 @@ import { InventoryService } from './inventory.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 
-const actor = { sub: 'actor-1', email: 'admin@eims.local' } as never;
+const actor = { sub: 'actor-1', email: 'admin@eims.local', isGlobalScope: true, assignedBranchIds: [] } as never;
 
 describe('InventoryService', () => {
   let service: InventoryService;

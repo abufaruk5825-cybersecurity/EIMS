@@ -24,8 +24,8 @@ export class WholesaleController {
   @Get('quotations')
   @RequirePermission('wholesale:read')
   @ApiOperation({ summary: 'List quotations' })
-  findAllQuotations(@Query() query: WholesaleListQueryDto) {
-    return this.wholesaleService.findAllQuotations(query, query.customerId, query.status);
+  findAllQuotations(@Query() query: WholesaleListQueryDto, @CurrentUser() actor: UserPayload) {
+    return this.wholesaleService.findAllQuotations(query, query.customerId, query.status, actor);
   }
 
   @Post('quotations')
@@ -38,8 +38,8 @@ export class WholesaleController {
   @Get('quotations/:id')
   @RequirePermission('wholesale:read')
   @ApiOperation({ summary: 'Quotation detail with items' })
-  findOneQuotation(@Param('id') id: string) {
-    return this.wholesaleService.findOneQuotation(id);
+  findOneQuotation(@Param('id') id: string, @CurrentUser() actor: UserPayload) {
+    return this.wholesaleService.findOneQuotation(id, actor);
   }
 
   @Post('quotations/:id/send')
@@ -72,15 +72,15 @@ export class WholesaleController {
   @Get('orders')
   @RequirePermission('wholesale:read')
   @ApiOperation({ summary: 'List sales orders' })
-  findAllOrders(@Query() query: WholesaleListQueryDto) {
-    return this.wholesaleService.findAllOrders(query, query.customerId, query.status);
+  findAllOrders(@Query() query: WholesaleListQueryDto, @CurrentUser() actor: UserPayload) {
+    return this.wholesaleService.findAllOrders(query, query.customerId, query.status, actor);
   }
 
   @Get('orders/:id')
   @RequirePermission('wholesale:read')
   @ApiOperation({ summary: 'Sales order detail with items and invoices' })
-  findOneOrder(@Param('id') id: string) {
-    return this.wholesaleService.findOneOrder(id);
+  findOneOrder(@Param('id') id: string, @CurrentUser() actor: UserPayload) {
+    return this.wholesaleService.findOneOrder(id, actor);
   }
 
   @Post('orders/:id/cancel')
@@ -106,15 +106,15 @@ export class WholesaleController {
   @Get('invoices')
   @RequirePermission('wholesale:read')
   @ApiOperation({ summary: 'List wholesale invoices' })
-  findAllInvoices(@Query() query: WholesaleListQueryDto) {
-    return this.wholesaleService.findAllInvoices(query, query.customerId, query.status);
+  findAllInvoices(@Query() query: WholesaleListQueryDto, @CurrentUser() actor: UserPayload) {
+    return this.wholesaleService.findAllInvoices(query, query.customerId, query.status, actor);
   }
 
   @Get('invoices/:id')
   @RequirePermission('wholesale:read')
   @ApiOperation({ summary: 'Invoice detail with payments and credit notes' })
-  findOneInvoice(@Param('id') id: string) {
-    return this.wholesaleService.findOneInvoice(id);
+  findOneInvoice(@Param('id') id: string, @CurrentUser() actor: UserPayload) {
+    return this.wholesaleService.findOneInvoice(id, actor);
   }
 
   @Post('invoices/:id/payments')
@@ -144,8 +144,8 @@ export class WholesaleController {
   @Get('receivables')
   @RequirePermission('reports:finance')
   @ApiOperation({ summary: 'Outstanding wholesale receivables' })
-  getReceivables(@Query() query: ReceivablesListQueryDto) {
-    return this.wholesaleService.getReceivables(query, query.customerId);
+  getReceivables(@Query() query: ReceivablesListQueryDto, @CurrentUser() actor: UserPayload) {
+    return this.wholesaleService.getReceivables(query, query.customerId, actor);
   }
 }
 

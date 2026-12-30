@@ -8,8 +8,8 @@ import { SalesService } from './sales.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 
-const cashier = { sub: 'cashier-1', email: 'cashier@eims.local' } as never;
-const manager = { sub: 'manager-1', email: 'manager@eims.local' } as never;
+const cashier = { sub: 'cashier-1', email: 'cashier@eims.local', assignedBranchIds: ['b-1'], isGlobalScope: true } as never;
+const manager = { sub: 'manager-1', email: 'manager@eims.local', assignedBranchIds: ['b-1'], isGlobalScope: true } as never;
 
 describe('SalesService — Retail Workflow', () => {
   let service: SalesService;

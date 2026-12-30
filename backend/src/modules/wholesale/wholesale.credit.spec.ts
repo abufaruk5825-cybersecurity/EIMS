@@ -8,7 +8,7 @@ import { WholesaleService } from './wholesale.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 
-const actor = { sub: 'rep-1', email: 'rep@eims.local' } as never;
+const actor = { sub: 'rep-1', email: 'rep@eims.local', assignedBranchIds: ['b-1'], isGlobalScope: true } as never;
 
 describe('WholesaleService — Credit and Payment', () => {
   let service: WholesaleService;
