@@ -476,6 +476,70 @@ describe('Online Storefront Security & Integrity', () => {
       expect(statusHistoryCreate).toHaveBeenCalledTimes(1);
     });
 
+    it('records audit status history when a late verified Chapa payment arrives on a cancelled order', async () => {
+      const payload = { id: 'evt-late', tx_ref: 'ONL-9-LATE' };
+      const raw = JSON.stringify(payload);
+      const sig = createHmac('sha256', 'chapa-webhook-test').update(raw).digest('hex');
+
+      const orderUpdate = jest.fn().mockResolvedValue({ status: 'CANCELLED' });
+      const statusHistoryCreate = jest.fn().mockResolvedValue({});
+      const tx = {
+        onlinePayment: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+        onlineOrder: {
+          updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+          update: orderUpdate,
+        },
+        onlineOrderStatusHistory: { create: statusHistoryCreate },
+      };
+      const { service } = makeService({
+        prisma: {
+          onlinePayment: {
+            findUnique: jest.fn().mockResolvedValue({
+              id: 'pay-late',
+              orderId: 'ord-cancelled',
+              providerTxRef: 'ONL-9-LATE',
+              status: 'UNPAID',
+              providerEventId: null,
+              amount: '2500.00',
+              currency: 'ETB',
+              order: { id: 'ord-cancelled', status: 'CANCELLED' },
+            }),
+          },
+          $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
+        },
+      });
+      jest.spyOn(global, 'fetch').mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: jest.fn().mockResolvedValue(
+          JSON.stringify({
+            status: 'success',
+            data: { status: 'success', tx_ref: 'ONL-9-LATE', amount: '2500.00', currency: 'ETB' },
+          }),
+        ),
+      } as unknown as Response);
+
+      const res = await service.handleChapaWebhook(raw, sig, payload);
+      expect(res).toEqual({ ok: true, status: 'PAID' });
+      expect(orderUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'ord-cancelled' },
+          data: { paymentStatus: 'PAID', reservationExpiresAt: null },
+        }),
+      );
+      expect(statusHistoryCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            orderId: 'ord-cancelled',
+            fromStatus: 'CANCELLED',
+            toStatus: 'CANCELLED',
+            actorType: 'SYSTEM',
+            note: expect.stringContaining('manual reconciliation/refund review'),
+          }),
+        }),
+      );
+    });
+
     it('rejects initiateChapaPayment when Online Store is disabled or Chapa times out', async () => {
       const { service: disabledSvc } = makeService({
         prisma: { setting: { findUnique: jest.fn().mockResolvedValue(null) } },
