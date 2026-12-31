@@ -832,11 +832,21 @@ export class StoreOrdersService implements OnModuleInit, OnModuleDestroy {
         },
       });
       if (orderConfirmed.count === 0) {
-        await tx.onlineOrder.update({
+        const updatedOrder = await tx.onlineOrder.update({
           where: { id: payment.orderId },
           data: {
             paymentStatus: 'PAID',
             reservationExpiresAt: null,
+          },
+          select: { status: true },
+        });
+        await tx.onlineOrderStatusHistory.create({
+          data: {
+            orderId: payment.orderId,
+            fromStatus: updatedOrder?.status ?? payment.order.status,
+            toStatus: updatedOrder?.status ?? payment.order.status,
+            note: 'Late verified Chapa payment received on non-pending order — manual reconciliation/refund review required',
+            actorType: 'SYSTEM',
           },
         });
       } else {
