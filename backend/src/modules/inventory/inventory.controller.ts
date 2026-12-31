@@ -34,6 +34,7 @@ export class InventoryController {
   @RequirePermission('inventory:read')
   @ApiOperation({ summary: 'Stock balances with available-to-sell and low-stock flag' })
   getStockBalances(
+    @CurrentUser() actor: UserPayload,
     @Query('warehouseId') warehouseId?: string,
     @Query('categoryId') categoryId?: string,
     @Query('page') page?: string,
@@ -44,6 +45,7 @@ export class InventoryController {
       categoryId,
       parsePositiveInt(page, 1, 10_000),
       parsePositiveInt(limit, 50, 100),
+      actor,
     );
   }
 
@@ -53,14 +55,16 @@ export class InventoryController {
   getVariantBalance(
     @Param('variantId') variantId: string,
     @Query('warehouseId') warehouseId: string,
+    @CurrentUser() actor: UserPayload,
   ) {
-    return this.inventoryService.getVariantBalance(variantId, warehouseId);
+    return this.inventoryService.getVariantBalance(variantId, warehouseId, actor);
   }
 
   @Get('low-stock')
   @RequirePermission('inventory:read')
   @ApiOperation({ summary: 'Items at or below their reorder point' })
   getLowStockAlerts(
+    @CurrentUser() actor: UserPayload,
     @Query('warehouseId') warehouseId?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
@@ -69,6 +73,7 @@ export class InventoryController {
       warehouseId,
       parsePositiveInt(page, 1, 10_000),
       parsePositiveInt(limit, 50, 100),
+      actor,
     );
   }
 
@@ -77,8 +82,8 @@ export class InventoryController {
   @Get('movements')
   @RequirePermission('inventory:read')
   @ApiOperation({ summary: 'Stock movement ledger (paginated, filterable)' })
-  getMovements(@Query() filter: StockMovementFilterDto) {
-    return this.inventoryService.getMovements(filter);
+  getMovements(@Query() filter: StockMovementFilterDto, @CurrentUser() actor: UserPayload) {
+    return this.inventoryService.getMovements(filter, actor);
   }
 
   // ── Adjustments ───────────────────────────────────────────────────────────
@@ -99,6 +104,7 @@ export class InventoryController {
   @RequirePermission('inventory:read')
   @ApiOperation({ summary: 'List stock counts' })
   listStockCounts(
+    @CurrentUser() actor: UserPayload,
     @Query('warehouseId') warehouseId?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
@@ -107,6 +113,7 @@ export class InventoryController {
       warehouseId,
       parsePositiveInt(page, 1, 10_000),
       parsePositiveInt(limit, 20, 100),
+      actor,
     );
   }
 
@@ -123,8 +130,8 @@ export class InventoryController {
   @Get('counts/:id')
   @RequirePermission('inventory:read')
   @ApiOperation({ summary: 'Stock count detail with items' })
-  getStockCount(@Param('id') id: string) {
-    return this.inventoryService.getStockCount(id);
+  getStockCount(@Param('id') id: string, @CurrentUser() actor: UserPayload) {
+    return this.inventoryService.getStockCount(id, actor);
   }
 
   @Patch('counts/:id/items')
@@ -165,6 +172,7 @@ export class InventoryController {
   @RequirePermission('inventory:read')
   @ApiOperation({ summary: 'List warehouse stock transfers' })
   listTransfers(
+    @CurrentUser() actor: UserPayload,
     @Query('warehouseId') warehouseId?: string,
     @Query('status') status?: string,
     @Query('page') page?: string,
@@ -175,6 +183,7 @@ export class InventoryController {
       status,
       page ? parseInt(page, 10) : 1,
       limit ? parseInt(limit, 10) : 20,
+      actor,
     );
   }
 
@@ -191,8 +200,8 @@ export class InventoryController {
   @Get('transfers/:id')
   @RequirePermission('inventory:read')
   @ApiOperation({ summary: 'Stock transfer detail with items' })
-  getTransfer(@Param('id') id: string) {
-    return this.inventoryService.getTransfer(id);
+  getTransfer(@Param('id') id: string, @CurrentUser() actor: UserPayload) {
+    return this.inventoryService.getTransfer(id, actor);
   }
 
   @Post('transfers/:id/confirm')

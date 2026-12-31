@@ -44,8 +44,11 @@ export class ReportsController {
     summary: 'Retail sales report with gross margin estimate',
     description: 'Revenue = SUM(lineTotal) for COMPLETED sales. Margin uses current costPrice.',
   })
-  salesReport(@Query() filter: SalesReportFilterDto) {
-    return this.reportsService.salesReport(filter);
+  salesReport(
+    @Query() filter: SalesReportFilterDto,
+    @CurrentUser() actor: UserPayload,
+  ) {
+    return this.reportsService.salesReport(filter, actor);
   }
 
   // ── Wholesale ─────────────────────────────────────────────────────────────
@@ -56,8 +59,11 @@ export class ReportsController {
     summary: 'Wholesale invoice report with outstanding receivables',
     description: 'Revenue = SUM(lineTotal) for non-VOIDED invoices.',
   })
-  wholesaleReport(@Query() filter: WholesaleReportFilterDto) {
-    return this.reportsService.wholesaleReport(filter);
+  wholesaleReport(
+    @Query() filter: WholesaleReportFilterDto,
+    @CurrentUser() actor: UserPayload,
+  ) {
+    return this.reportsService.wholesaleReport(filter, actor);
   }
 
   // ── Repair ────────────────────────────────────────────────────────────────
@@ -68,8 +74,11 @@ export class ReportsController {
     summary: 'Repair revenue and parts cost report',
     description: 'Revenue = repair invoices. Parts cost = unitCostSnapshot × qty for CONSUMPTION movements.',
   })
-  repairReport(@Query() filter: RepairReportFilterDto) {
-    return this.reportsService.repairReport(filter);
+  repairReport(
+    @Query() filter: RepairReportFilterDto,
+    @CurrentUser() actor: UserPayload,
+  ) {
+    return this.reportsService.repairReport(filter, actor);
   }
 
   // ── Purchasing ────────────────────────────────────────────────────────────
@@ -80,8 +89,11 @@ export class ReportsController {
     summary: 'Purchase orders with committed and received spend',
     description: 'Committed = agreedCost × orderedQty. Received = unitCost × acceptedQty from receipts.',
   })
-  purchaseReport(@Query() filter: PurchaseReportFilterDto) {
-    return this.reportsService.purchaseReport(filter);
+  purchaseReport(
+    @Query() filter: PurchaseReportFilterDto,
+    @CurrentUser() actor: UserPayload,
+  ) {
+    return this.reportsService.purchaseReport(filter, actor);
   }
 
   // ── Inventory ─────────────────────────────────────────────────────────────
@@ -92,8 +104,11 @@ export class ReportsController {
     summary: 'Inventory valuation report',
     description: 'Cost valuation = onHandQty × costPrice. Retail valuation = onHandQty × retailPrice.',
   })
-  inventoryValuationReport(@Query() filter: InventoryReportFilterDto) {
-    return this.reportsService.inventoryValuationReport(filter);
+  inventoryValuationReport(
+    @Query() filter: InventoryReportFilterDto,
+    @CurrentUser() actor: UserPayload,
+  ) {
+    return this.reportsService.inventoryValuationReport(filter, actor);
   }
 
   @Get('stock-movements')
@@ -102,8 +117,11 @@ export class ReportsController {
     summary: 'Full stock movement ledger',
     description: 'Every stock change since system start. Append-only — no entry is ever deleted.',
   })
-  stockMovementReport(@Query() filter: StockMovementReportFilterDto) {
-    return this.reportsService.stockMovementReport(filter);
+  stockMovementReport(
+    @Query() filter: StockMovementReportFilterDto,
+    @CurrentUser() actor: UserPayload,
+  ) {
+    return this.reportsService.stockMovementReport(filter, actor);
   }
 
   // ── Customers / Suppliers ─────────────────────────────────────────────────
@@ -111,15 +129,21 @@ export class ReportsController {
   @Get('customers')
   @RequirePermission('reports:read')
   @ApiOperation({ summary: 'Customer activity — retail revenue, wholesale outstanding' })
-  customerReport(@Query() filter: CustomerReportFilterDto) {
-    return this.reportsService.customerReport(filter);
+  customerReport(
+    @Query() filter: CustomerReportFilterDto,
+    @CurrentUser() actor: UserPayload,
+  ) {
+    return this.reportsService.customerReport(filter, actor);
   }
 
   @Get('suppliers')
   @RequirePermission('reports:read')
   @ApiOperation({ summary: 'Supplier activity — PO counts and outstanding payables' })
-  supplierReport(@Query() filter: SupplierReportFilterDto) {
-    return this.reportsService.supplierReport(filter);
+  supplierReport(
+    @Query() filter: SupplierReportFilterDto,
+    @CurrentUser() actor: UserPayload,
+  ) {
+    return this.reportsService.supplierReport(filter, actor);
   }
 
   // ── Profitability ─────────────────────────────────────────────────────────
@@ -131,11 +155,12 @@ export class ReportsController {
     description: 'Retail + wholesale + repair revenue vs COGS. ESTIMATE — costing method OD-005 pending.',
   })
   profitabilityReport(
+    @CurrentUser() actor: UserPayload,
     @Query('from') from?: string,
     @Query('to') to?: string,
     @Query('branchId') branchId?: string,
   ) {
-    return this.reportsService.profitabilityReport(from, to, branchId);
+    return this.reportsService.profitabilityReport(from, to, branchId, actor);
   }
 
   // ── Payments and Balances ─────────────────────────────────────────────────
@@ -147,10 +172,12 @@ export class ReportsController {
     description: 'Net position = total receivables − total payables.',
   })
   paymentBalancesReport(
+    @CurrentUser() actor: UserPayload,
     @Query('from') from?: string,
     @Query('to') to?: string,
+    @Query('branchId') branchId?: string,
   ) {
-    return this.reportsService.paymentBalancesReport(from, to);
+    return this.reportsService.paymentBalancesReport(from, to, branchId, actor);
   }
 
   // ── Audit ─────────────────────────────────────────────────────────────────

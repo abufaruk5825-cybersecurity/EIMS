@@ -30,6 +30,7 @@ export class SalesController {
   @RequirePermission('sales:read')
   @ApiOperation({ summary: 'List retail returns' })
   findAllReturns(
+    @CurrentUser() actor: UserPayload,
     @Query('saleId') saleId?: string,
     @Query('branchId') branchId?: string,
     @Query('page') page?: string,
@@ -40,6 +41,7 @@ export class SalesController {
       branchId,
       parsePositiveInt(page, 1, 10_000),
       parsePositiveInt(limit, 20, 100),
+      actor,
     );
   }
 
@@ -56,8 +58,8 @@ export class SalesController {
   @Get()
   @RequirePermission('sales:read')
   @ApiOperation({ summary: 'List retail sales (paginated, filterable)' })
-  findAll(@Query() query: SalesListQueryDto) {
-    return this.salesService.findAll(query, query.branchId, query.customerId, query.from, query.to);
+  findAll(@Query() query: SalesListQueryDto, @CurrentUser() actor: UserPayload) {
+    return this.salesService.findAll(query, query.branchId, query.customerId, query.from, query.to, actor);
   }
 
   @Post()
@@ -72,8 +74,8 @@ export class SalesController {
   @Get(':id')
   @RequirePermission('sales:read')
   @ApiOperation({ summary: 'Sale detail with line items and payments' })
-  findOne(@Param('id') id: string) {
-    return this.salesService.findOne(id);
+  findOne(@Param('id') id: string, @CurrentUser() actor: UserPayload) {
+    return this.salesService.findOne(id, actor);
   }
 
   @Post(':id/void')

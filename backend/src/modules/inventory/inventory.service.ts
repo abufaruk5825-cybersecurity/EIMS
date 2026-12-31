@@ -23,6 +23,11 @@ import {
   ReceiveStockTransferDto,
 } from './dto/transfer.dto';
 import { applyStockDelta, availableToSellForUpdate } from '../../common/utils/sequence.util';
+import {
+  assertBranchAccess,
+  branchIdWhere,
+  getAuthorizedBranchIds,
+} from '../../common/utils/branch-scope.util';
 
 @Injectable()
 export class InventoryService {
@@ -31,6 +36,28 @@ export class InventoryService {
     private readonly audit: AuditService,
   ) {}
 
+  private async assertWarehouseAccess(actor: UserPayload | undefined, warehouseId: string): Promise<void> {
+    if (!actor || actor.isGlobalScope) return;
+    const wh = await this.prisma.warehouse.findUnique({
+      where: { id: warehouseId },
+      select: { branchId: true },
+    });
+    if (!wh) throw new NotFoundException('Warehouse not found');
+    assertBranchAccess(actor, wh.branchId, 'warehouse');
+  }
+
+  private async warehouseFilter(actor: UserPayload | undefined, warehouseId?: string) {
+    if (!actor || actor.isGlobalScope) {
+      return warehouseId ? { warehouseId } : {};
+    }
+    if (warehouseId) {
+      await this.assertWarehouseAccess(actor, warehouseId);
+      return { warehouseId };
+    }
+    const allowed = getAuthorizedBranchIds(actor);
+    return { warehouse: { branchId: allowed.length === 1 ? allowed[0] : { in: allowed } } };
+  }
+
   // ── Stock balances ────────────────────────────────────────────────────────
 
   async getStockBalances(
@@ -38,9 +65,11 @@ export class InventoryService {
     categoryId?: string,
     page = 1,
     limit = 50,
+    actor?: UserPayload,
   ) {
+    const whWhere = await this.warehouseFilter(actor, warehouseId);
     const where = {
-      ...(warehouseId ? { warehouseId } : {}),
+      ...whWhere,
       ...(categoryId
         ? { variant: { product: { categoryId } } }
         : {}),
@@ -100,7 +129,8 @@ export class InventoryService {
     return { data, meta: buildMeta(total, page, limit) };
   }
 
-  async getVariantBalance(variantId: string, warehouseId: string) {
+  async getVariantBalance(variantId: string, warehouseId: string, actor?: UserPayload) {
+    await this.assertWarehouseAccess(actor, warehouseId);
     const balance = await this.prisma.stockBalance.findUnique({
       where: { variantId_warehouseId: { variantId, warehouseId } },
       include: {
@@ -134,9 +164,10 @@ export class InventoryService {
 
   // ── Low-stock alerts ──────────────────────────────────────────────────────
 
-  async getLowStockAlerts(warehouseId?: string, page = 1, limit = 50) {
+  async getLowStockAlerts(warehouseId?: string, page = 1, limit = 50, actor?: UserPayload) {
+    const whWhere = await this.warehouseFilter(actor, warehouseId);
     const balances = await this.prisma.stockBalance.findMany({
-      where: warehouseId ? { warehouseId } : undefined,
+      where: Object.keys(whWhere).length > 0 ? whWhere : undefined,
       include: {
         variant: {
           select: {
@@ -191,7 +222,7 @@ export class InventoryService {
 
   // ── Stock movement ledger ─────────────────────────────────────────────────
 
-  async getMovements(filter: StockMovementFilterDto) {
+  async getMovements(filter: StockMovementFilterDto, actor?: UserPayload) {
     const page = filter.page ?? 1;
     const limit = filter.limit ?? 50;
 
@@ -199,9 +230,10 @@ export class InventoryService {
       ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(filter.to) ? `${filter.to}T23:59:59.999Z` : filter.to)
       : undefined;
 
+    const whWhere = await this.warehouseFilter(actor, filter.warehouseId);
     const where = {
       ...(filter.variantId ? { variantId: filter.variantId } : {}),
-      ...(filter.warehouseId ? { warehouseId: filter.warehouseId } : {}),
+      ...whWhere,
       ...(filter.movementType ? { movementType: filter.movementType as never } : {}),
       ...(filter.from || toDate
         ? {
@@ -245,6 +277,7 @@ export class InventoryService {
     ]);
     if (!variant) throw new NotFoundException('Variant not found');
     if (!warehouse) throw new NotFoundException('Warehouse not found');
+    assertBranchAccess(actor, warehouse.branchId, 'warehouse');
 
     const qty = new Decimal(dto.quantity);
 
@@ -330,6 +363,7 @@ export class InventoryService {
       where: { id: dto.warehouseId },
     });
     if (!warehouse) throw new NotFoundException('Warehouse not found');
+    assertBranchAccess(actor, warehouse.branchId, 'warehouse');
 
     // Check no active or pending-approval count for this warehouse
     const active = await this.prisma.stockCount.findFirst({
@@ -386,7 +420,7 @@ export class InventoryService {
     return count;
   }
 
-  async getStockCount(id: string) {
+  async getStockCount(id: string, actor?: UserPayload) {
     const count = await this.prisma.stockCount.findUnique({
       where: { id },
       include: {
@@ -401,10 +435,11 @@ export class InventoryService {
           },
           orderBy: { variantId: 'asc' },
         },
-        warehouse: { select: { id: true, name: true } },
+        warehouse: { select: { id: true, name: true, branchId: true } },
       },
     });
     if (!count) throw new NotFoundException('Stock count not found');
+    assertBranchAccess(actor, count.warehouse?.branchId, 'stock count');
 
     const variantIds = [...new Set(count.items.map((i) => i.variantId))];
     const variants = variantIds.length
@@ -428,10 +463,8 @@ export class InventoryService {
     };
   }
 
-  async listStockCounts(warehouseId?: string, page = 1, limit = 20) {
-    const where = {
-      ...(warehouseId ? { warehouseId } : {}),
-    };
+  async listStockCounts(warehouseId?: string, page = 1, limit = 20, actor?: UserPayload) {
+    const where = await this.warehouseFilter(actor, warehouseId);
     const [total, counts] = await this.prisma.$transaction([
       this.prisma.stockCount.count({ where }),
       this.prisma.stockCount.findMany({
@@ -448,9 +481,13 @@ export class InventoryService {
     return { data: counts, meta: buildMeta(total, page, limit) };
   }
 
-  async updateCountItems(id: string, dto: SubmitCountItemsDto, _actor: UserPayload) {
-    const count = await this.prisma.stockCount.findUnique({ where: { id } });
+  async updateCountItems(id: string, dto: SubmitCountItemsDto, actor: UserPayload) {
+    const count = await this.prisma.stockCount.findUnique({
+      where: { id },
+      include: { warehouse: { select: { branchId: true } } },
+    });
     if (!count) throw new NotFoundException('Stock count not found');
+    assertBranchAccess(actor, count.warehouse?.branchId, 'stock count');
     if (count.status !== 'IN_PROGRESS') {
       throw new BadRequestException('Only in-progress counts can be updated');
     }
@@ -474,8 +511,12 @@ export class InventoryService {
   }
 
   async submitCount(id: string, actor: UserPayload) {
-    const count = await this.prisma.stockCount.findUnique({ where: { id } });
+    const count = await this.prisma.stockCount.findUnique({
+      where: { id },
+      include: { warehouse: { select: { branchId: true } } },
+    });
     if (!count) throw new NotFoundException('Stock count not found');
+    assertBranchAccess(actor, count.warehouse?.branchId, 'stock count');
     if (count.status !== 'IN_PROGRESS') {
       throw new BadRequestException('Count is not in progress');
     }
@@ -516,9 +557,10 @@ export class InventoryService {
   async approveCount(id: string, actor: UserPayload) {
     const count = await this.prisma.stockCount.findUnique({
       where: { id },
-      include: { items: true },
+      include: { items: true, warehouse: { select: { branchId: true } } },
     });
     if (!count) throw new NotFoundException('Stock count not found');
+    assertBranchAccess(actor, count.warehouse?.branchId, 'stock count');
     if (count.status !== 'PENDING_APPROVAL') {
       throw new BadRequestException('Count is not pending approval');
     }
@@ -598,8 +640,12 @@ export class InventoryService {
   }
 
   async rejectCount(id: string, actor: UserPayload) {
-    const count = await this.prisma.stockCount.findUnique({ where: { id } });
+    const count = await this.prisma.stockCount.findUnique({
+      where: { id },
+      include: { warehouse: { select: { branchId: true } } },
+    });
     if (!count) throw new NotFoundException('Stock count not found');
+    assertBranchAccess(actor, count.warehouse?.branchId, 'stock count');
     if (count.status === 'APPROVED') {
       throw new BadRequestException('Approved counts cannot be rejected');
     }
@@ -626,12 +672,28 @@ export class InventoryService {
     status?: string,
     page = 1,
     limit = 20,
+    actor?: UserPayload,
   ) {
+    const scopedBranch = branchIdWhere(actor);
+    if (warehouseId && actor && !actor.isGlobalScope) {
+      await this.assertWarehouseAccess(actor, warehouseId);
+    }
+    const branchFilter = scopedBranch.branchId
+      ? {
+          OR: [
+            { fromWarehouse: { branchId: scopedBranch.branchId } },
+            { toWarehouse: { branchId: scopedBranch.branchId } },
+          ],
+        }
+      : {};
+    const warehouseFilter = warehouseId
+      ? { OR: [{ fromWarehouseId: warehouseId }, { toWarehouseId: warehouseId }] }
+      : {};
     const where = {
       ...(status ? { status: status as never } : {}),
-      ...(warehouseId
-        ? { OR: [{ fromWarehouseId: warehouseId }, { toWarehouseId: warehouseId }] }
-        : {}),
+      ...(Object.keys(branchFilter).length && Object.keys(warehouseFilter).length
+        ? { AND: [branchFilter, warehouseFilter] }
+        : { ...branchFilter, ...warehouseFilter }),
     };
     const [total, transfers] = await this.prisma.$transaction([
       this.prisma.stockTransfer.count({ where }),
@@ -651,16 +713,25 @@ export class InventoryService {
     return { data: transfers, meta: buildMeta(total, page, limit) };
   }
 
-  async getTransfer(id: string) {
+  async getTransfer(id: string, actor?: UserPayload) {
     const transfer = await this.prisma.stockTransfer.findUnique({
       where: { id },
       include: {
-        fromWarehouse: { select: { id: true, name: true, branch: { select: { name: true } } } },
-        toWarehouse: { select: { id: true, name: true, branch: { select: { name: true } } } },
+        fromWarehouse: { select: { id: true, name: true, branchId: true, branch: { select: { name: true } } } },
+        toWarehouse: { select: { id: true, name: true, branchId: true, branch: { select: { name: true } } } },
         items: true,
       },
     });
     if (!transfer) throw new NotFoundException('Stock transfer not found');
+    if (actor && !actor.isGlobalScope) {
+      const allowed = getAuthorizedBranchIds(actor);
+      if (
+        !allowed.includes(transfer.fromWarehouse.branchId) &&
+        !allowed.includes(transfer.toWarehouse.branchId)
+      ) {
+        assertBranchAccess(actor, transfer.fromWarehouse.branchId, 'stock transfer');
+      }
+    }
     const variantIds = [...new Set(transfer.items.map((i) => i.variantId))];
     const variants =
       variantIds.length > 0
@@ -686,6 +757,7 @@ export class InventoryService {
     ]);
     if (!fromWh || !fromWh.isActive) throw new NotFoundException('Source warehouse not found or inactive');
     if (!toWh || !toWh.isActive) throw new NotFoundException('Destination warehouse not found or inactive');
+    assertBranchAccess(actor, fromWh.branchId, 'source warehouse');
 
     const variantIds = dto.items.map((i) => i.variantId);
     if (new Set(variantIds).size !== variantIds.length) {
@@ -741,6 +813,14 @@ export class InventoryService {
   }
 
   async confirmTransfer(id: string, actor: UserPayload) {
+    if (actor && !actor.isGlobalScope) {
+      const tr = await this.prisma.stockTransfer.findUnique({
+        where: { id },
+        include: { fromWarehouse: { select: { branchId: true } } },
+      });
+      if (!tr) throw new NotFoundException('Stock transfer not found');
+      assertBranchAccess(actor, tr.fromWarehouse?.branchId, 'stock transfer');
+    }
     const res = await this.prisma.stockTransfer.updateMany({
       where: { id, status: 'DRAFT' },
       data: { status: 'CONFIRMED' },
@@ -762,9 +842,10 @@ export class InventoryService {
   async dispatchTransfer(id: string, dto: DispatchStockTransferDto, actor: UserPayload) {
     const transfer = await this.prisma.stockTransfer.findUnique({
       where: { id },
-      include: { items: true },
+      include: { items: true, fromWarehouse: { select: { branchId: true } } },
     });
     if (!transfer) throw new NotFoundException('Stock transfer not found');
+    assertBranchAccess(actor, transfer.fromWarehouse?.branchId, 'stock transfer');
     if (transfer.status !== 'CONFIRMED') {
       throw new BadRequestException(`Only confirmed transfers can be dispatched. Current: ${transfer.status}`);
     }
@@ -858,9 +939,10 @@ export class InventoryService {
   async receiveTransfer(id: string, dto: ReceiveStockTransferDto, actor: UserPayload) {
     const transfer = await this.prisma.stockTransfer.findUnique({
       where: { id },
-      include: { items: true },
+      include: { items: true, toWarehouse: { select: { branchId: true } } },
     });
     if (!transfer) throw new NotFoundException('Stock transfer not found');
+    assertBranchAccess(actor, transfer.toWarehouse?.branchId, 'stock transfer');
     if (transfer.status !== 'DISPATCHED') {
       throw new BadRequestException(`Only dispatched transfers can be received. Current: ${transfer.status}`);
     }
@@ -962,6 +1044,14 @@ export class InventoryService {
   }
 
   async cancelTransfer(id: string, actor: UserPayload) {
+    if (actor && !actor.isGlobalScope) {
+      const tr = await this.prisma.stockTransfer.findUnique({
+        where: { id },
+        include: { fromWarehouse: { select: { branchId: true } } },
+      });
+      if (!tr) throw new NotFoundException('Stock transfer not found');
+      assertBranchAccess(actor, tr.fromWarehouse?.branchId, 'stock transfer');
+    }
     const res = await this.prisma.stockTransfer.updateMany({
       where: { id, status: { in: ['DRAFT', 'CONFIRMED'] } },
       data: { status: 'CANCELLED' },

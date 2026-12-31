@@ -38,8 +38,8 @@ export class RepairController {
   @Get()
   @RequirePermission('repair:read')
   @ApiOperation({ summary: 'List repair jobs (paginated, filterable)' })
-  findAll(@Query() query: RepairListQueryDto) {
-    return this.repairService.findAll(query, query.branchId, query.technicianId, query.status, query.customerId);
+  findAll(@Query() query: RepairListQueryDto, @CurrentUser() actor: UserPayload) {
+    return this.repairService.findAll(query, query.branchId, query.technicianId, query.status, query.customerId, actor);
   }
 
   @Post()
@@ -52,8 +52,8 @@ export class RepairController {
   @Get(':id')
   @RequirePermission('repair:read')
   @ApiOperation({ summary: 'Repair job detail with parts and invoices' })
-  findOne(@Param('id') id: string) {
-    return this.repairService.findOne(id);
+  findOne(@Param('id') id: string, @CurrentUser() actor: UserPayload) {
+    return this.repairService.findOne(id, actor);
   }
 
   @Patch(':id')
@@ -136,8 +136,8 @@ export class RepairController {
   @Get(':id/warranty')
   @RequirePermission('repair:read')
   @ApiOperation({ summary: 'Check warranty status for a completed job' })
-  checkWarranty(@Param('id') id: string) {
-    return this.repairService.checkWarranty(id);
+  checkWarranty(@Param('id') id: string, @CurrentUser() actor: UserPayload) {
+    return this.repairService.checkWarranty(id, actor);
   }
 
   // ── Invoices ──────────────────────────────────────────────────────────────
@@ -145,8 +145,8 @@ export class RepairController {
   @Get(':id/invoices')
   @RequirePermission('repair:read')
   @ApiOperation({ summary: 'List invoices for a repair job' })
-  findJobInvoices(@Param('id') id: string) {
-    return this.repairService.findJobInvoices(id);
+  findJobInvoices(@Param('id') id: string, @CurrentUser() actor: UserPayload) {
+    return this.repairService.findJobInvoices(id, actor);
   }
 
   @Post(':id/invoices')

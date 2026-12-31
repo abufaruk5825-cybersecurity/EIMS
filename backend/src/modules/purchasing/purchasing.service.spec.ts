@@ -8,7 +8,7 @@ import { PurchasingService } from './purchasing.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 
-const actor = { sub: 'po-1', email: 'buyer@eims.local' } as never;
+const actor = { sub: 'po-1', email: 'buyer@eims.local', assignedBranchIds: ['b-1'], isGlobalScope: true } as never;
 
 describe('PurchasingService', () => {
   let service: PurchasingService;

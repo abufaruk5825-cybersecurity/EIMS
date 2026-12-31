@@ -9,7 +9,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 import { PaginationDto } from '../../common/dto/pagination.dto';
 
-const actor = { sub: 'rep-1', email: 'rep@eims.local' } as never;
+const actor = { sub: 'rep-1', email: 'rep@eims.local', assignedBranchIds: ['b-1'], isGlobalScope: true } as never;
 
 describe('WholesaleService', () => {
   let service: WholesaleService;

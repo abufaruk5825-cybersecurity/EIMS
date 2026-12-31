@@ -8,7 +8,7 @@ import { RepairService } from './repair.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../audit/audit.service';
 
-const actor = { sub: 'tech-1', email: 'tech@eims.local' } as never;
+const actor = { sub: 'tech-1', email: 'tech@eims.local', assignedBranchIds: ['b-1'], isGlobalScope: true } as never;
 
 const makeJob = (overrides: Record<string, unknown> = {}) => ({
   id: 'job-1',

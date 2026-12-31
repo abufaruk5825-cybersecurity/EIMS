@@ -195,7 +195,6 @@ export const ROLE_CATALOG: Record<string, string[]> = {
     'suppliers:read',
     'inventory:read',
     'purchasing:read',
-    'purchasing:pay',
     'sales:read',
     'wholesale:read',
     'repair:read',

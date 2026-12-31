@@ -42,8 +42,8 @@ export async function nextRef(
   `;
 
   if (!rows.length) {
-    // Fallback: timestamp ref (happens before seed data is loaded)
-    return `${prefix}-${Date.now()}`;
+    // Fallback: timestamp + random suffix (happens before seed data is loaded)
+    return `${prefix}-${Date.now()}-${randomUUID().slice(0, 8)}`;
   }
 
   const next = parseInt(rows[0].value, 10) + 1;

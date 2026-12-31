@@ -1,7 +1,10 @@
 import { Reflector } from '@nestjs/core';
 import { ForbiddenException } from '@nestjs/common';
 import { RbacGuard } from './rbac.guard';
-import { PERMISSION_KEY } from '../decorators/require-permission.decorator';
+import {
+  PERMISSION_KEY,
+  ANY_PERMISSION_KEY,
+} from '../decorators/require-permission.decorator';
 import { UserPayload } from '../types/user-payload.type';
 
 const makeCtx = (user: UserPayload | undefined) =>
@@ -58,8 +61,29 @@ describe('RbacGuard', () => {
   });
 
   it('denies when there is no authenticated user', () => {
-    reflector.getAllAndOverride.mockReturnValue(PERMISSION_KEY);
+    reflector.getAllAndOverride.mockImplementation((key: string) =>
+      key === PERMISSION_KEY ? 'users:read' : undefined,
+    );
     expect(() => guard.canActivate(makeCtx(undefined))).toThrow(
+      ForbiddenException,
+    );
+  });
+
+  it('supports RequireAnyPermission — allows when user has any listed permission or wildcard', () => {
+    reflector.getAllAndOverride.mockImplementation((key: string) =>
+      key === ANY_PERMISSION_KEY ? ['products:create', 'products:edit'] : undefined,
+    );
+    const editor = {
+      ...cashierUser,
+      permissions: ['products:edit'],
+    };
+    const wildcard = {
+      ...adminUser,
+      permissions: ['*'],
+    };
+    expect(guard.canActivate(makeCtx(editor))).toBe(true);
+    expect(guard.canActivate(makeCtx(wildcard))).toBe(true);
+    expect(() => guard.canActivate(makeCtx(cashierUser))).toThrow(
       ForbiddenException,
     );
   });

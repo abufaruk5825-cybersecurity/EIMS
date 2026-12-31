@@ -7,13 +7,16 @@
 import { nextRef, applyStockDelta } from './sequence.util';
 
 describe('nextRef', () => {
-  it('falls back to a timestamp ref when the settings row does not exist', async () => {
+  it('falls back to a collision-resistant timestamp + random suffix ref when the settings row does not exist', async () => {
     const fakeTx = {
       $queryRaw: jest.fn().mockResolvedValue([]),   // empty → no row found
       $executeRaw: jest.fn(),
     };
-    const result = await nextRef(fakeTx as never, 'seq_missing', 'TST');
-    expect(result).toMatch(/^TST-\d+$/);
+    const r1 = await nextRef(fakeTx as never, 'seq_missing', 'TST');
+    const r2 = await nextRef(fakeTx as never, 'seq_missing', 'TST');
+    expect(r1).toMatch(/^TST-\d+-[0-9a-f]{8}$/);
+    expect(r2).toMatch(/^TST-\d+-[0-9a-f]{8}$/);
+    expect(r1).not.toBe(r2);
     expect(fakeTx.$executeRaw).not.toHaveBeenCalled();
   });
 

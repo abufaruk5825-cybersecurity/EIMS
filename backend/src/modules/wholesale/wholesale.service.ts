@@ -24,6 +24,7 @@ import {
   applyStockDelta,
 } from '../../common/utils/sequence.util';
 import { assertSameCurrency } from '../../common/utils/currency.util';
+import { assertBranchAccess, branchIdWhere } from '../../common/utils/branch-scope.util';
 
 @Injectable()
 export class WholesaleService {
@@ -116,6 +117,7 @@ export class WholesaleService {
   }
 
   async createQuotation(dto: CreateQuotationDto, actor: UserPayload) {
+    assertBranchAccess(actor, dto.branchId, 'branch');
     // Validate customer
     const customer = await this.prisma.customer.findUnique({ where: { id: dto.customerId } });
     if (!customer) throw new NotFoundException('Customer not found');
@@ -168,11 +170,12 @@ export class WholesaleService {
     return this.findOneQuotation(quotation.id);
   }
 
-  async findAllQuotations(pagination: PaginationDto, customerId?: string, status?: string) {
+  async findAllQuotations(pagination: PaginationDto, customerId?: string, status?: string, actor?: UserPayload) {
     const page = pagination.page ?? 1;
     const limit = pagination.take ?? pagination.limit ?? 20;
 
     const where = {
+      ...branchIdWhere(actor),
       ...(customerId ? { customerId } : {}),
       ...(status ? { status: status as never } : {}),
     };
@@ -194,7 +197,7 @@ export class WholesaleService {
     return { data: quotations, meta: buildMeta(total, page, limit) };
   }
 
-  async findOneQuotation(id: string) {
+  async findOneQuotation(id: string, actor?: UserPayload) {
     const q = await this.prisma.quotation.findUnique({
       where: { id },
       include: {
@@ -204,12 +207,14 @@ export class WholesaleService {
       },
     });
     if (!q) throw new NotFoundException('Quotation not found');
+    assertBranchAccess(actor, q.branchId, 'quotation');
     return q;
   }
 
   async sendQuotation(id: string, actor: UserPayload) {
     const q = await this.prisma.quotation.findUnique({ where: { id } });
     if (!q) throw new NotFoundException('Quotation not found');
+    assertBranchAccess(actor, q.branchId, 'quotation');
     if (q.status !== 'DRAFT') {
       throw new BadRequestException('Only draft quotations can be sent');
     }
@@ -229,6 +234,7 @@ export class WholesaleService {
   async declineQuotation(id: string, actor: UserPayload) {
     const q = await this.prisma.quotation.findUnique({ where: { id } });
     if (!q) throw new NotFoundException('Quotation not found');
+    assertBranchAccess(actor, q.branchId, 'quotation');
     if (!['DRAFT', 'SENT'].includes(q.status)) {
       throw new BadRequestException('Quotation cannot be declined in its current state');
     }
@@ -258,6 +264,7 @@ export class WholesaleService {
     });
 
     if (!q) throw new NotFoundException('Quotation not found');
+    assertBranchAccess(actor, q.branchId, 'quotation');
     if (!['DRAFT', 'SENT', 'ACCEPTED'].includes(q.status)) {
       throw new BadRequestException('Quotation cannot be converted in its current state');
     }
@@ -398,11 +405,12 @@ export class WholesaleService {
 
   // ── Sales Orders ──────────────────────────────────────────────────────────
 
-  async findAllOrders(pagination: PaginationDto, customerId?: string, status?: string) {
+  async findAllOrders(pagination: PaginationDto, customerId?: string, status?: string, actor?: UserPayload) {
     const page = pagination.page ?? 1;
     const limit = pagination.take ?? pagination.limit ?? 20;
 
     const where = {
+      ...branchIdWhere(actor),
       ...(customerId ? { customerId } : {}),
       ...(status ? { status: status as never } : {}),
     };
@@ -424,7 +432,7 @@ export class WholesaleService {
     return { data: orders, meta: buildMeta(total, page, limit) };
   }
 
-  async findOneOrder(id: string) {
+  async findOneOrder(id: string, actor?: UserPayload) {
     const order = await this.prisma.salesOrder.findUnique({
       where: { id },
       include: {
@@ -435,6 +443,7 @@ export class WholesaleService {
       },
     });
     if (!order) throw new NotFoundException('Sales order not found');
+    assertBranchAccess(actor, order.branchId, 'sales order');
     return order;
   }
 
@@ -444,6 +453,7 @@ export class WholesaleService {
       include: { items: true },
     });
     if (!order) throw new NotFoundException('Sales order not found');
+    assertBranchAccess(actor, order.branchId, 'sales order');
     if (order.status === 'FULFILLED') {
       throw new BadRequestException('Fulfilled orders cannot be cancelled');
     }
@@ -511,6 +521,15 @@ export class WholesaleService {
     });
 
     if (!order) throw new NotFoundException('Sales order not found');
+    assertBranchAccess(actor, order.branchId, 'sales order');
+    if (actor && !actor.isGlobalScope && dto.warehouseId && this.prisma.warehouse?.findUnique) {
+      const wh = await this.prisma.warehouse.findUnique({
+        where: { id: dto.warehouseId },
+        select: { branchId: true },
+      });
+      if (!wh) throw new NotFoundException('Warehouse not found');
+      assertBranchAccess(actor, wh.branchId, 'warehouse');
+    }
     if (['FULFILLED', 'CANCELLED'].includes(order.status)) {
       throw new BadRequestException(`Order cannot be fulfilled in status: ${order.status}`);
     }
@@ -688,11 +707,13 @@ export class WholesaleService {
 
   // ── Invoices ──────────────────────────────────────────────────────────────
 
-  async findAllInvoices(pagination: PaginationDto, customerId?: string, status?: string) {
+  async findAllInvoices(pagination: PaginationDto, customerId?: string, status?: string, actor?: UserPayload) {
     const page = pagination.page ?? 1;
     const limit = pagination.take ?? pagination.limit ?? 20;
+    const scopedBranch = branchIdWhere(actor);
 
     const where = {
+      ...(scopedBranch.branchId ? { order: { branchId: scopedBranch.branchId } } : {}),
       ...(customerId ? { customerId } : {}),
       ...(status ? { status: status as never } : {}),
     };
@@ -713,7 +734,7 @@ export class WholesaleService {
     return { data: invoices, meta: buildMeta(total, page, limit) };
   }
 
-  async findOneInvoice(id: string) {
+  async findOneInvoice(id: string, actor?: UserPayload) {
     const inv = await this.prisma.wholesaleInvoice.findUnique({
       where: { id },
       include: {
@@ -722,6 +743,7 @@ export class WholesaleService {
         creditNotes: { include: { items: true } },
         order: {
           select: {
+            branchId: true,
             orderRef: true,
             customer: { select: { id: true, name: true } },
           },
@@ -729,14 +751,17 @@ export class WholesaleService {
       },
     });
     if (!inv) throw new NotFoundException('Invoice not found');
+    assertBranchAccess(actor, inv.order?.branchId, 'wholesale invoice');
     return inv;
   }
 
   async recordPayment(invoiceId: string, dto: RecordWholesalePaymentDto, actor: UserPayload) {
     const invoice = await this.prisma.wholesaleInvoice.findUnique({
       where: { id: invoiceId },
+      include: { order: { select: { branchId: true } } },
     });
     if (!invoice) throw new NotFoundException('Invoice not found');
+    assertBranchAccess(actor, invoice.order?.branchId, 'wholesale invoice');
     if (invoice.status === 'PAID') {
       throw new ConflictException('Invoice is already fully paid');
     }
@@ -797,9 +822,10 @@ export class WholesaleService {
   async issueCreditNote(invoiceId: string, dto: IssueCreditNoteDto, actor: UserPayload) {
     const invoice = await this.prisma.wholesaleInvoice.findUnique({
       where: { id: invoiceId },
-      include: { items: true },
+      include: { items: true, order: { select: { branchId: true } } },
     });
     if (!invoice) throw new NotFoundException('Invoice not found');
+    assertBranchAccess(actor, invoice.order?.branchId, 'wholesale invoice');
 
     const itemMap = new Map(invoice.items.map((i) => [i.variantId, i]));
 
@@ -887,12 +913,14 @@ export class WholesaleService {
     }, new Decimal(0));
   }
 
-  async getReceivables(pagination: PaginationDto, customerId?: string) {
+  async getReceivables(pagination: PaginationDto, customerId?: string, actor?: UserPayload) {
     const page = pagination.page ?? 1;
     const limit = pagination.take ?? pagination.limit ?? 20;
+    const scopedBranch = branchIdWhere(actor);
 
     const where = {
       status: { in: ['ISSUED', 'PARTIALLY_PAID', 'OVERDUE'] as never[] },
+      ...(scopedBranch.branchId ? { order: { branchId: scopedBranch.branchId } } : {}),
       ...(customerId ? { customerId } : {}),
     };
 

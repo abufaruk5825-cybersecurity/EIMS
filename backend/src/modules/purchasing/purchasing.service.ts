@@ -14,6 +14,11 @@ import { PaginationDto, buildMeta } from '../../common/dto/pagination.dto';
 import { nextRef, applyStockDelta, availableToSellForUpdate } from '../../common/utils/sequence.util';
 import { assertSameCurrency } from '../../common/utils/currency.util';
 import {
+  assertBranchAccess,
+  branchIdWhere,
+  getAuthorizedBranchIds,
+} from '../../common/utils/branch-scope.util';
+import {
   CreatePurchaseOrderDto,
   CreateSupplierInvoiceDto,
   CreateSupplierReturnDto,
@@ -33,13 +38,14 @@ export class PurchasingService {
     supplierId?: string,
     branchId?: string,
     status?: string,
+    actor?: UserPayload,
   ) {
     const page = pagination.page ?? 1;
     const limit = pagination.take ?? pagination.limit ?? 20;
 
     const where = {
+      ...branchIdWhere(actor, branchId),
       ...(supplierId ? { supplierId } : {}),
-      ...(branchId ? { branchId } : {}),
       ...(status ? { status: status as never } : {}),
     };
 
@@ -90,7 +96,7 @@ export class PurchasingService {
     return { data, meta: buildMeta(total, page, limit) };
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, actor?: UserPayload) {
     const po = await this.prisma.purchaseOrder.findUnique({
       where: { id },
       include: {
@@ -120,10 +126,12 @@ export class PurchasingService {
       },
     });
     if (!po) throw new NotFoundException('Purchase order not found');
+    assertBranchAccess(actor, po.branchId, 'purchase order');
     return po;
   }
 
   async create(dto: CreatePurchaseOrderDto, actor: UserPayload) {
+    assertBranchAccess(actor, dto.branchId, 'branch');
     const [supplier, branch] = await Promise.all([
       this.prisma.supplier.findUnique({ where: { id: dto.supplierId } }),
       this.prisma.branch.findUnique({ where: { id: dto.branchId } }),
@@ -189,6 +197,7 @@ export class PurchasingService {
   async submit(id: string, actor: UserPayload) {
     const po = await this.prisma.purchaseOrder.findUnique({ where: { id } });
     if (!po) throw new NotFoundException('Purchase order not found');
+    assertBranchAccess(actor, po.branchId, 'purchase order');
     if (po.status !== 'DRAFT') {
       throw new BadRequestException('Only draft purchase orders can be submitted');
     }
@@ -211,6 +220,7 @@ export class PurchasingService {
   async approve(id: string, actor: UserPayload) {
     const po = await this.prisma.purchaseOrder.findUnique({ where: { id } });
     if (!po) throw new NotFoundException('Purchase order not found');
+    assertBranchAccess(actor, po.branchId, 'purchase order');
     if (!['DRAFT', 'SUBMITTED'].includes(po.status)) {
       throw new BadRequestException(
         `Purchase order cannot be approved in status: ${po.status}`,
@@ -243,6 +253,8 @@ export class PurchasingService {
 
     if (!po) throw new NotFoundException('Purchase order not found');
     if (!warehouse) throw new NotFoundException('Warehouse not found');
+    assertBranchAccess(actor, po.branchId, 'purchase order');
+    assertBranchAccess(actor, warehouse.branchId, 'warehouse');
     if (!['APPROVED', 'PARTIALLY_RECEIVED'].includes(po.status)) {
       throw new BadRequestException(
         `Only approved or partially received orders can receive goods. Current: ${po.status}`,
@@ -402,6 +414,7 @@ export class PurchasingService {
   async cancel(id: string, actor: UserPayload) {
     const po = await this.prisma.purchaseOrder.findUnique({ where: { id } });
     if (!po) throw new NotFoundException('Purchase order not found');
+    assertBranchAccess(actor, po.branchId, 'purchase order');
     if (po.status === 'CANCELLED') {
       throw new ConflictException('Purchase order is already cancelled');
     }
@@ -432,10 +445,13 @@ export class PurchasingService {
     pagination: PaginationDto,
     supplierId?: string,
     status?: string,
+    actor?: UserPayload,
   ) {
     const page = pagination.page ?? 1;
     const limit = pagination.take ?? pagination.limit ?? 20;
+    const scopedBranch = branchIdWhere(actor);
     const where = {
+      ...(scopedBranch.branchId ? { po: { branchId: scopedBranch.branchId } } : {}),
       ...(supplierId ? { supplierId } : {}),
       ...(status ? { status: status as never } : {}),
     };
@@ -462,16 +478,17 @@ export class PurchasingService {
     };
   }
 
-  async getInvoice(id: string) {
+  async getInvoice(id: string, actor?: UserPayload) {
     const inv = await this.prisma.supplierInvoice.findUnique({
       where: { id },
       include: {
         supplier: { select: { id: true, name: true, phone: true, email: true } },
-        po: { select: { id: true, poNumber: true, currency: true } },
+        po: { select: { id: true, poNumber: true, currency: true, branchId: true } },
         payments: { orderBy: { paidAt: 'desc' } },
       },
     });
     if (!inv) throw new NotFoundException('Supplier invoice not found');
+    assertBranchAccess(actor, inv.po?.branchId, 'supplier invoice');
     return {
       ...inv,
       outstanding: new Decimal(String(inv.amount)).minus(String(inv.paidAmount)).toFixed(4),
@@ -486,6 +503,7 @@ export class PurchasingService {
     if (dto.poId) {
       const po = await this.prisma.purchaseOrder.findUnique({ where: { id: dto.poId } });
       if (!po) throw new NotFoundException('Purchase order not found');
+      assertBranchAccess(actor, po.branchId, 'purchase order');
       if (po.supplierId !== dto.supplierId) {
         throw new BadRequestException('Purchase order does not belong to the selected supplier');
       }
@@ -493,6 +511,8 @@ export class PurchasingService {
       if (poCurrency && dto.currency) {
         assertSameCurrency(poCurrency, dto.currency, 'supplier invoice');
       }
+    } else if (actor && !actor.isGlobalScope) {
+      assertBranchAccess(actor, null, 'unlinked supplier invoice');
     }
 
     const amount = new Decimal(dto.amount);
@@ -536,8 +556,12 @@ export class PurchasingService {
     }
 
     const updated = await this.prisma.$transaction(async (tx) => {
-      const inv = await tx.supplierInvoice.findUnique({ where: { id: invoiceId } });
+      const inv = await tx.supplierInvoice.findUnique({
+        where: { id: invoiceId },
+        include: { po: { select: { branchId: true } } },
+      });
       if (!inv) throw new NotFoundException('Supplier invoice not found');
+      assertBranchAccess(actor, inv.po?.branchId, 'supplier invoice');
       if (inv.status === 'PAID') {
         throw new ConflictException('Supplier invoice is already fully paid');
       }
@@ -595,13 +619,22 @@ export class PurchasingService {
 
   // ── Supplier Returns (PENDING -> APPROVED | CANCELLED) ────────────────────
 
-  async listReturns(pagination: PaginationDto, supplierId?: string, status?: string) {
+  async listReturns(pagination: PaginationDto, supplierId?: string, status?: string, actor?: UserPayload) {
     const page = pagination.page ?? 1;
     const limit = pagination.take ?? pagination.limit ?? 20;
     const where = {
       ...(supplierId ? { supplierId } : {}),
       ...(status ? { status } : {}),
     };
+    if (actor && !actor.isGlobalScope) {
+      const allowed = getAuthorizedBranchIds(actor);
+      const warehouses = await this.prisma.warehouse.findMany({
+        where: { branchId: { in: allowed } },
+        select: { id: true },
+      });
+      const whIds = warehouses.map((w) => w.id);
+      Object.assign(where, { warehouseId: { in: whIds } });
+    }
     const [total, rows] = await this.prisma.$transaction([
       this.prisma.supplierReturn.count({ where }),
       this.prisma.supplierReturn.findMany({
@@ -618,7 +651,7 @@ export class PurchasingService {
     return { data: rows, meta: buildMeta(total, page, limit) };
   }
 
-  async getReturn(id: string) {
+  async getReturn(id: string, actor?: UserPayload) {
     const sr = await this.prisma.supplierReturn.findUnique({
       where: { id },
       include: {
@@ -627,6 +660,16 @@ export class PurchasingService {
       },
     });
     if (!sr) throw new NotFoundException('Supplier return not found');
+    if (actor && !actor.isGlobalScope) {
+      if (!sr.warehouseId) {
+        assertBranchAccess(actor, null, 'supplier return');
+      }
+      const wh = await this.prisma.warehouse.findUnique({
+        where: { id: sr.warehouseId! },
+        select: { branchId: true },
+      });
+      assertBranchAccess(actor, wh?.branchId, 'supplier return');
+    }
     return sr;
   }
 
@@ -637,11 +680,13 @@ export class PurchasingService {
     ]);
     if (!supplier) throw new NotFoundException('Supplier not found');
     if (!warehouse || !warehouse.isActive) throw new NotFoundException('Warehouse not found or inactive');
+    assertBranchAccess(actor, warehouse.branchId, 'warehouse');
 
     let poCurrency: string | null = null;
     if (dto.poId) {
       const po = await this.prisma.purchaseOrder.findUnique({ where: { id: dto.poId } });
       if (!po) throw new NotFoundException('Purchase order not found');
+      assertBranchAccess(actor, po.branchId, 'purchase order');
       if (po.supplierId !== dto.supplierId) {
         throw new BadRequestException('Purchase order does not belong to the selected supplier');
       }
@@ -720,6 +765,13 @@ export class PurchasingService {
       throw new BadRequestException('Supplier return is missing a source warehouse');
     }
     const warehouseId = sr.warehouseId;
+    if (actor && !actor.isGlobalScope) {
+      const wh = await this.prisma.warehouse.findUnique({
+        where: { id: warehouseId },
+        select: { branchId: true },
+      });
+      assertBranchAccess(actor, wh?.branchId, 'supplier return');
+    }
 
     await this.prisma.$transaction(
       async (tx) => {
@@ -798,6 +850,18 @@ export class PurchasingService {
   }
 
   async cancelReturn(id: string, actor: UserPayload) {
+    if (actor && !actor.isGlobalScope) {
+      const existing = await this.prisma.supplierReturn.findUnique({ where: { id } });
+      if (!existing) throw new NotFoundException('Supplier return not found');
+      if (!existing.warehouseId) {
+        assertBranchAccess(actor, null, 'supplier return');
+      }
+      const wh = await this.prisma.warehouse.findUnique({
+        where: { id: existing.warehouseId! },
+        select: { branchId: true },
+      });
+      assertBranchAccess(actor, wh?.branchId, 'supplier return');
+    }
     const res = await this.prisma.supplierReturn.updateMany({
       where: { id, status: 'PENDING' },
       data: { status: 'CANCELLED' },

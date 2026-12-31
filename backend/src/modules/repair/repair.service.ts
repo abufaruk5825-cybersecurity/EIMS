@@ -30,6 +30,7 @@ import {
   applyStockDelta,
 } from '../../common/utils/sequence.util';
 import { assertSameCurrency } from '../../common/utils/currency.util';
+import { assertBranchAccess, branchIdWhere } from '../../common/utils/branch-scope.util';
 
 /** Valid forward state transitions from each status */
 const ALLOWED_TRANSITIONS: Record<string, string[]> = {
@@ -56,6 +57,7 @@ export class RepairService {
   // ── Create job card (device intake) ───────────────────────────────────────
 
   async create(dto: CreateRepairJobDto, actor: UserPayload) {
+    assertBranchAccess(actor, dto.branchId, 'branch');
     const [customer, branch] = await Promise.all([
       this.prisma.customer.findUnique({ where: { id: dto.customerId } }),
       this.prisma.branch.findUnique({ where: { id: dto.branchId } }),
@@ -106,12 +108,13 @@ export class RepairService {
     technicianId?: string,
     status?: string,
     customerId?: string,
+    actor?: UserPayload,
   ) {
     const page = pagination.page ?? 1;
     const limit = pagination.take ?? pagination.limit ?? 20;
 
     const where = {
-      ...(branchId ? { branchId } : {}),
+      ...branchIdWhere(actor, branchId),
       ...(technicianId ? { technicianId } : {}),
       ...(status ? { status: status as never } : {}),
       ...(customerId ? { customerId } : {}),
@@ -145,7 +148,7 @@ export class RepairService {
     return { data: jobs, meta: buildMeta(total, page, limit) };
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, actor?: UserPayload) {
     const job = await this.prisma.repairJob.findUnique({
       where: { id },
       include: {
@@ -178,6 +181,7 @@ export class RepairService {
     });
 
     if (!job) throw new NotFoundException('Repair job not found');
+    assertBranchAccess(actor, job.branchId, 'repair job');
     return job;
   }
 
@@ -186,6 +190,7 @@ export class RepairService {
   async update(id: string, dto: UpdateRepairJobDto, actor: UserPayload) {
     const job = await this.prisma.repairJob.findUnique({ where: { id } });
     if (!job) throw new NotFoundException('Repair job not found');
+    assertBranchAccess(actor, job.branchId, 'repair job');
 
     if (['COLLECTED', 'CANCELLED'].includes(job.status)) {
       throw new BadRequestException('Closed or cancelled jobs cannot be edited');
@@ -219,6 +224,7 @@ export class RepairService {
   async assignTechnician(id: string, dto: AssignTechnicianDto, actor: UserPayload) {
     const job = await this.prisma.repairJob.findUnique({ where: { id } });
     if (!job) throw new NotFoundException('Repair job not found');
+    assertBranchAccess(actor, job.branchId, 'repair job');
 
     const tech = await this.prisma.user.findUnique({ where: { id: dto.technicianId } });
     if (!tech) throw new NotFoundException('Technician not found');
@@ -247,6 +253,7 @@ export class RepairService {
   async recordDiagnosis(id: string, dto: RecordDiagnosisDto, actor: UserPayload) {
     const job = await this.prisma.repairJob.findUnique({ where: { id } });
     if (!job) throw new NotFoundException('Repair job not found');
+    assertBranchAccess(actor, job.branchId, 'repair job');
 
     if (!['INTAKE_RECEIVED', 'AWAITING_DIAGNOSIS'].includes(job.status)) {
       throw new BadRequestException(
@@ -282,6 +289,7 @@ export class RepairService {
   async recordCustomerApproval(id: string, dto: CustomerApprovalDto, actor: UserPayload) {
     const job = await this.prisma.repairJob.findUnique({ where: { id } });
     if (!job) throw new NotFoundException('Repair job not found');
+    assertBranchAccess(actor, job.branchId, 'repair job');
 
     if (job.status !== 'AWAITING_CUSTOMER_APPROVAL') {
       throw new BadRequestException(
@@ -313,6 +321,15 @@ export class RepairService {
   async reserveParts(id: string, dto: ReservePartsDto, actor: UserPayload) {
     const job = await this.prisma.repairJob.findUnique({ where: { id } });
     if (!job) throw new NotFoundException('Repair job not found');
+    assertBranchAccess(actor, job.branchId, 'repair job');
+    if (actor && !actor.isGlobalScope && dto.warehouseId && this.prisma.warehouse?.findUnique) {
+      const wh = await this.prisma.warehouse.findUnique({
+        where: { id: dto.warehouseId },
+        select: { branchId: true },
+      });
+      if (!wh) throw new NotFoundException('Warehouse not found');
+      assertBranchAccess(actor, wh.branchId, 'warehouse');
+    }
 
     if (!['CUSTOMER_APPROVED', 'PARTS_RESERVED'].includes(job.status)) {
       throw new BadRequestException(
@@ -438,6 +455,15 @@ export class RepairService {
     });
 
     if (!job) throw new NotFoundException('Repair job not found');
+    assertBranchAccess(actor, job.branchId, 'repair job');
+    if (actor && !actor.isGlobalScope && dto.warehouseId && this.prisma.warehouse?.findUnique) {
+      const wh = await this.prisma.warehouse.findUnique({
+        where: { id: dto.warehouseId },
+        select: { branchId: true },
+      });
+      if (!wh) throw new NotFoundException('Warehouse not found');
+      assertBranchAccess(actor, wh.branchId, 'warehouse');
+    }
 
     if (!['PARTS_RESERVED', 'IN_REPAIR'].includes(job.status)) {
       throw new BadRequestException(
@@ -645,6 +671,7 @@ export class RepairService {
     });
 
     if (!job) throw new NotFoundException('Repair job not found');
+    assertBranchAccess(actor, job.branchId, 'repair job');
 
     const allowed = ALLOWED_TRANSITIONS[job.status] ?? [];
 
@@ -695,6 +722,7 @@ export class RepairService {
     });
 
     if (!job) throw new NotFoundException('Repair job not found');
+    assertBranchAccess(actor, job.branchId, 'repair job');
 
     if (job.status !== 'READY_FOR_COLLECTION') {
       throw new BadRequestException(
@@ -768,9 +796,11 @@ export class RepairService {
   ) {
     const invoice = await this.prisma.repairInvoice.findUnique({
       where: { id: invoiceId, repairJobId: jobId },
+      include: { repairJob: { select: { branchId: true } } },
     });
 
     if (!invoice) throw new NotFoundException('Repair invoice not found');
+    assertBranchAccess(actor, invoice.repairJob?.branchId, 'repair invoice');
 
     if (invoice.status === 'PAID') {
       throw new ConflictException('Invoice is already fully paid');
@@ -841,6 +871,7 @@ export class RepairService {
     });
 
     if (!job) throw new NotFoundException('Repair job not found');
+    assertBranchAccess(actor, job.branchId, 'repair job');
 
     if (job.status !== 'READY_FOR_COLLECTION') {
       throw new BadRequestException(
@@ -884,11 +915,12 @@ export class RepairService {
 
   // ── Warranty check ────────────────────────────────────────────────────────
 
-  async checkWarranty(jobId: string) {
+  async checkWarranty(jobId: string, actor?: UserPayload) {
     const job = await this.prisma.repairJob.findUnique({
       where: { id: jobId },
       select: {
         id: true,
+        branchId: true,
         jobNumber: true,
         deviceBrand: true,
         deviceModel: true,
@@ -900,6 +932,7 @@ export class RepairService {
     });
 
     if (!job) throw new NotFoundException('Repair job not found');
+    assertBranchAccess(actor, job.branchId, 'repair job');
 
     const now = new Date();
     const isUnderWarranty =
@@ -918,9 +951,10 @@ export class RepairService {
 
   // ── List invoices for a job ───────────────────────────────────────────────
 
-  async findJobInvoices(jobId: string) {
+  async findJobInvoices(jobId: string, actor?: UserPayload) {
     const job = await this.prisma.repairJob.findUnique({ where: { id: jobId } });
     if (!job) throw new NotFoundException('Repair job not found');
+    assertBranchAccess(actor, job.branchId, 'repair job');
 
     return this.prisma.repairInvoice.findMany({
       where: { repairJobId: jobId },

@@ -68,8 +68,8 @@ export class BranchesController {
   @Get(':id')
   @RequirePermission('branches:read')
   @ApiOperation({ summary: 'Branch detail with warehouses' })
-  findOneBranch(@Param('id') id: string) {
-    return this.branchesService.findOneBranch(id);
+  findOneBranch(@Param('id') id: string, @CurrentUser() actor: UserPayload) {
+    return this.branchesService.findOneBranch(id, actor);
   }
 
   @Post()

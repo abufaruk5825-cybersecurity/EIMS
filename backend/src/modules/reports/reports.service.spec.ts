@@ -67,6 +67,9 @@ describe('ReportsService', () => {
       productVariant: {
         count: jest.fn().mockResolvedValue(0),
       },
+      warehouse: {
+        findUnique: jest.fn(),
+      },
       $transaction: jest.fn(),
       $queryRaw: jest.fn().mockResolvedValue([{ count: BigInt(0) }]),
     };
@@ -395,6 +398,109 @@ describe('ReportsService', () => {
       expect(result.data).toHaveLength(2);
       expect(result.meta.total).toBe(2);
       expect(result.note).toContain('append-only');
+    });
+  });
+
+  describe('branch isolation (AUD-09)', () => {
+    const branchActor = {
+      sub: 'bm-1',
+      email: 'bm@eims.local',
+      firstName: 'Branch',
+      lastName: 'Manager',
+      roles: ['BRANCH_MANAGER'],
+      permissions: ['reports:read', 'reports:finance'],
+      assignedBranchIds: ['b-1'],
+      isGlobalScope: false,
+    };
+    const globalActor = {
+      ...branchActor,
+      sub: 'owner-1',
+      roles: ['BUSINESS_OWNER'],
+      assignedBranchIds: [],
+      isGlobalScope: true,
+    };
+
+    it('rejects cross-branch report queries for branch-scoped actors', async () => {
+      await expect(service.salesReport({ branchId: 'b-2' }, branchActor)).rejects.toThrow(ForbiddenException);
+      await expect(service.wholesaleReport({ branchId: 'b-2' }, branchActor)).rejects.toThrow(ForbiddenException);
+      await expect(service.repairReport({ branchId: 'b-2' }, branchActor)).rejects.toThrow(ForbiddenException);
+      await expect(service.purchaseReport({ branchId: 'b-2' }, branchActor)).rejects.toThrow(ForbiddenException);
+      await expect(service.profitabilityReport(undefined, undefined, 'b-2', branchActor)).rejects.toThrow(ForbiddenException);
+      await expect(service.paymentBalancesReport(undefined, undefined, 'b-2', branchActor)).rejects.toThrow(ForbiddenException);
+    });
+
+    it('rejects inventory and stock movement reports for warehouses in another branch', async () => {
+      prisma.warehouse.findUnique.mockResolvedValue({ branchId: 'b-2' });
+      await expect(service.inventoryValuationReport({ warehouseId: 'wh-2' }, branchActor)).rejects.toThrow(ForbiddenException);
+      await expect(service.stockMovementReport({ warehouseId: 'wh-2' }, branchActor)).rejects.toThrow(ForbiddenException);
+    });
+
+    it('scopes omitted branchId and warehouseId filters to assigned branches', async () => {
+      prisma.$transaction.mockResolvedValue([0, []]);
+      await service.salesReport({}, branchActor);
+      expect(prisma.sale.count).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ branchId: 'b-1' }) }),
+      );
+
+      await service.inventoryValuationReport({}, branchActor);
+      expect(prisma.stockBalance.count).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ warehouse: { branchId: 'b-1' } }) }),
+      );
+
+      await service.stockMovementReport({}, branchActor);
+      expect(prisma.stockMovement.count).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ warehouse: { branchId: 'b-1' } }) }),
+      );
+
+      await service.profitabilityReport(undefined, undefined, undefined, branchActor);
+      expect(prisma.sale.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ branchId: 'b-1' }) }),
+      );
+      expect(prisma.wholesaleInvoice.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ order: { branchId: 'b-1' } }) }),
+      );
+    });
+
+    it('scopes customerReport and supplierReport aggregates to assigned branches', async () => {
+      prisma.$transaction.mockResolvedValueOnce([1, [{
+        id: 'c-1',
+        name: 'Acme',
+        type: 'RETAIL',
+        phone: null,
+        email: null,
+        creditLimit: '0',
+        paymentTermDays: 0,
+        creditLimits: [],
+        _count: { sales: 0, salesOrders: 0, repairJobs: 0 },
+      }]]);
+      await service.customerReport({}, branchActor);
+      expect(prisma.sale.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ branchId: 'b-1' }) }),
+      );
+      expect(prisma.wholesaleInvoice.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ order: { branchId: 'b-1' } }) }),
+      );
+
+      prisma.$transaction.mockResolvedValueOnce([1, [{
+        id: 's-1',
+        name: 'Sup',
+        phone: null,
+        email: null,
+        paymentTermDays: 30,
+        _count: { purchaseOrders: 0, supplierInvoices: 0 },
+      }]]);
+      await service.supplierReport({}, branchActor);
+      expect(prisma.supplierInvoice.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ purchaseOrder: { branchId: 'b-1' } }) }),
+      );
+    });
+
+    it('allows global-scope actors to query any branch', async () => {
+      prisma.$transaction.mockResolvedValue([0, []]);
+      await service.salesReport({ branchId: 'b-2' }, globalActor);
+      expect(prisma.sale.count).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ branchId: 'b-2' }) }),
+      );
     });
   });
 });

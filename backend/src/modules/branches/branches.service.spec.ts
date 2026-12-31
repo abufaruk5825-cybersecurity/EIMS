@@ -128,5 +128,23 @@ describe('BranchesService', () => {
     } as never;
     expect(await service.findAllBranches(false, noBranchUser)).toEqual([]);
     expect(await service.findAllWarehouses(undefined, noBranchUser)).toEqual([]);
+
+    // AUD-10: findOneBranch blocks unassigned branch access without leaking existence
+    await expect(service.findOneBranch('b-2', branchUser)).rejects.toThrow(
+      ForbiddenException,
+    );
+    expect(prisma.branch.findUnique).not.toHaveBeenCalled();
+
+    prisma.branch.findUnique.mockResolvedValueOnce({ id: 'b-1', name: 'Main Branch', warehouses: [] });
+    expect((await service.findOneBranch('b-1', branchUser)).id).toBe('b-1');
+
+    const globalUser = {
+      sub: 'u-global',
+      email: 'owner@eims.local',
+      isGlobalScope: true,
+      assignedBranchIds: [],
+    } as never;
+    prisma.branch.findUnique.mockResolvedValueOnce({ id: 'b-2', name: 'Other Branch', warehouses: [] });
+    expect((await service.findOneBranch('b-2', globalUser)).id).toBe('b-2');
   });
 });

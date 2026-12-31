@@ -27,4 +27,35 @@ describe('ROLE_CATALOG branch/warehouse read permissions', () => {
     }
     expect(ROLE_CATALOG.ADMIN).toContain('*');
   });
+
+  it('keeps AUDITOR strictly read-only (no purchasing:pay or write/mutate permissions)', () => {
+    const auditorPerms = ROLE_CATALOG.AUDITOR;
+    expect(auditorPerms).not.toContain('purchasing:pay');
+    expect(auditorPerms).not.toContain('*');
+
+    const writeVerbPattern =
+      /:(create|edit|update|delete|archive|approve|reject|void|return|pay|invoice|adjust|count|transfer|write-off|diagnose|parts|status|close|manage|verify-payment|refund|publish|credit|credit-approve|assign-roles|discount-override|price-override)$/;
+
+    for (const perm of auditorPerms) {
+      expect(perm).not.toMatch(writeVerbPattern);
+    }
+
+    // Legitimate read-only capabilities remain intact
+    expect(auditorPerms).toEqual(
+      expect.arrayContaining([
+        'branches:read',
+        'products:read',
+        'customers:read',
+        'suppliers:read',
+        'inventory:read',
+        'purchasing:read',
+        'sales:read',
+        'wholesale:read',
+        'repair:read',
+        'reports:read',
+        'reports:audit',
+        'online-orders:read',
+      ]),
+    );
+  });
 });
